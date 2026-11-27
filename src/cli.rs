@@ -111,24 +111,84 @@ struct ThoroughHelp {
 /// `jaci init`'s arguments.
 #[derive(Debug, Args)]
 struct InitArgs {
-    /// The image: PNG, JPEG, WebP, BMP, GIF (its first frame) or TIFF.
+    /// The picture to set jaci up with: the path of an image file, which is a grid of pixels, its
+    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; jaci
+    /// tells the format from what is inside the file, not from its name. Leave it out only with
+    /// -i, which then asks for the path; with neither, init stops with an error.
+    ///
+    /// init turns the image into the files jaci needs, all in the config folder: `jaci` inside
+    /// `$XDG_CONFIG_HOME` when that is set and not empty, else inside `~/.config`. They are the
+    /// config file, `config.toml`, which holds your settings; the art file, `art.ansi`, a text
+    /// file with one line per row of characters, each coloured with ANSI escape codes, which are
+    /// short codes a terminal reads as "switch to this colour" (jaci uses 24-bit colour, meaning
+    /// any of about 16 million colours); and the saved image, a copy of your image, a PNG named
+    /// `image.png`, shrunk to at most 120 pixels wide when it is wider (twice the `max_width`
+    /// key of the config file's `[encode]` section, whose default is 60), which `jaci banner`
+    /// uses to make art that fits your terminal.
+    ///
+    /// The last file is the system info cache, named `cache`: the values of the system details
+    /// that the text beside the art shows and that rarely change, such as the host name, the
+    /// operating system and the processor model. Looking them up can take a few seconds, so
+    /// jaci finds them once and keeps them there.
     image: Option<PathBuf>,
-    /// Write only [banner].image and one {hostname} block instead of the
-    /// full, commented config.
+    /// Writes a short config file instead of the full one: only the `image` key of the `[banner]`
+    /// section, which names the art file, and one text block showing `Host: {hostname}`. The
+    /// text panel is the text jaci shows beside the art; a text block is one piece of it, set in
+    /// the `[banner.text]` section, and `{hostname}` stands for your machine's name, which jaci
+    /// fills in. Pick it to start from the least and add what you want; every other setting then
+    /// has its default, including those the art is made with (see -m and --ascii-style). It
+    /// cannot be combined with -i, -m or --ascii-style.
+    ///
+    /// Without it, init writes the full config file: every key with its value and a comment line
+    /// above it, and text blocks for the user and host, operating system, processor, graphics
+    /// adapter, memory, disk, uptime, date, time and a row of dots, one for each colour of the
+    /// art.
     #[arg(long, conflicts_with = "interactive")]
     minimal: bool,
-    /// Ask for the image when not given, the render mode, the ascii style
-    /// when that mode is ascii, the width and which variables to show.
+    /// Asks you questions, one per line, instead of using the defaults, so you can shape the
+    /// banner as you set it up. An empty answer takes the default shown in brackets. It asks for
+    /// the image path when you gave none; for the render mode, which is what the art is drawn
+    /// with (the choices are under -m), unless -m gives it; for the ascii style, which is how the
+    /// ascii mode picks its characters (the choices are under --ascii-style), only when the mode
+    /// is ascii and unless --ascii-style gives it; and for the width of the art in columns, one
+    /// column being one character across (80 by default).
+    ///
+    /// Last it asks `Show <variable>? [Y/n]` for each of {hostname}, {os}, {cpu}, {gpu}, {ram},
+    /// {disk} and {uptime}: placeholders that jaci replaces in the text panel with your host
+    /// name, operating system, processor, graphics adapter, memory used, disk space used and
+    /// time since boot. Answering no leaves out the text blocks that need it. It cannot be
+    /// combined with --minimal.
     #[arg(short, long)]
     interactive: bool,
-    /// The render mode [default: ascii].
+    /// The render mode: what the art is drawn with. Pick ascii for ordinary text characters;
+    /// pick halfblock, quadrant or braille to show more detail in the same number of columns.
+    /// Default: ascii. init writes it as the `mode` key of the config file's `[encode]` section,
+    /// so `jaci encode` and `jaci banner` use it afterwards, and draws the art file with it.
+    ///
+    /// A pixel is one dot of the image, and a cell is one place for a character on the
+    /// terminal's grid of text; the entries below say how many pixels each mode shows in one
+    /// cell. -i asks for the mode unless you give it here, and --minimal cannot be combined with
+    /// it.
     #[arg(short, long, conflicts_with = "minimal")]
     mode: Option<Mode>,
-    /// How ascii mode picks and colours its characters; needs the ascii
-    /// mode [default: bright].
+    /// How ascii mode picks each character and what colour it draws it in; the other modes
+    /// ignore it, so init stops with an error when you give a style with another mode. Choose it
+    /// for the look: plain makes no change to the image, while the other three stretch its
+    /// contrast, the gap between its darkest and brightest parts, which keeps dark images
+    /// readable on a dark terminal. Default: bright.
+    ///
+    /// init writes it as the `ascii_style` key of the config file's `[encode]` section, so
+    /// `jaci encode` and `jaci banner` use it afterwards, and draws the art file with it. The
+    /// entries below say what each style does. -i asks for it, when the mode is ascii, unless
+    /// you give it here, and --minimal cannot be combined with it.
     #[arg(long, value_name = "STYLE", conflicts_with = "minimal")]
     ascii_style: Option<AsciiStyle>,
-    /// Replace an existing config without asking.
+    /// Replaces the config file without asking. Without it, when a config file already exists,
+    /// init asks `Overwrite it? [y/N]` and stops with the file unchanged unless you answer y or
+    /// yes. Pick it in a script, where nobody can answer, or when you are sure you want your
+    /// settings replaced.
+    ///
+    /// The art file, the saved image and the system info cache are written anew either way.
     #[arg(short, long)]
     force: bool,
     #[command(flatten)]
@@ -138,11 +198,40 @@ struct InitArgs {
 /// `jaci banner`'s arguments.
 #[derive(Debug, Args)]
 struct BannerArgs {
-    /// The art file to show instead of the sized art [default: the sized
-    /// art with a saved image, else [banner].image, else
-    /// <config folder>/art.ansi].
+    /// The art file to show: a text file of rows of characters, each coloured with ANSI escape
+    /// codes, which are short codes a terminal reads as "switch to this colour", as `jaci
+    /// encode` writes it. Give it to show exactly that file instead of the sized art: art that
+    /// jaci makes for your terminal from the saved image, the copy of your image that `jaci
+    /// init` and `jaci encode` keep.
+    ///
+    /// The config folder is where jaci keeps its files: `jaci` inside `$XDG_CONFIG_HOME` when
+    /// that is set and not empty, else inside `~/.config`. In it are the config file,
+    /// `config.toml`, whose settings are written as `[section].key`, so `[banner].image` is the
+    /// `image` key in the `[banner]` section; the saved image, `image.png`; and the folder
+    /// `sizes`, where the sized art is kept, the 16 shown most recently, so it is made only when
+    /// first needed.
+    ///
+    /// Default: the sized art when there is a saved image and jaci can read the size of your
+    /// terminal, else the file `[banner].image` names, else `art.ansi` in the config folder.
+    /// The sized art is made for the pane, the part of your terminal window that the banner is
+    /// printed in, the whole window or a split of it. The text panel is the lines of text beside
+    /// the art, which the text blocks in the `[banner.text]` section of the config file make.
+    /// The sized art is the widest, from `[encode].min_width` (20) to `[encode].max_width` (60)
+    /// columns, that fits the pane in the first of these ways: the art with the text panel
+    /// beside it, the text panel below the art, the art alone, or the text panel alone.
+    ///
+    /// When the output is not a terminal, as when it is piped to another command or written to
+    /// a file, `jaci banner` prints nothing.
     art: Option<PathBuf>,
-    /// Write the system info cache first, as `jaci cache` does.
+    /// Writes the system info cache before showing the banner, as `jaci cache` does. The cache
+    /// is the file `cache` in the config folder: the values of the system details that the text
+    /// panel shows and that rarely change, such as the host name, the operating system and the
+    /// processor model, which jaci looks up once, because that can take a few seconds, instead
+    /// of at every banner. Pick it after something it holds has changed, so the banner shows the
+    /// new values.
+    ///
+    /// Without it, the banner uses the values already in the cache. With it, a missing cache is
+    /// created too, and only the details that your text blocks use are written.
     #[arg(long)]
     refresh_cache: bool,
     #[command(flatten)]
@@ -162,21 +251,25 @@ struct EncodeArgs {
     /// this colour". jaci uses 24-bit colour, meaning any of about 16 million colours, and
     /// shrinks or enlarges the image's grid of pixels to the size of the art.
     image: PathBuf,
-    /// The art file to write. Default: the file that `image` names in the `[banner]` section
-    /// of the config file, else `art.ansi` in the config folder. Folders missing from the path
-    /// are created, and an existing file is replaced.
+    /// The art file to write; folders missing from its path are created, and an existing file
+    /// is replaced. Pick it to put the art where you want it, for example to share it or to
+    /// try settings without touching your banner. Without -o, jaci writes the art where your
+    /// banner reads it, as the next paragraphs explain.
     ///
     /// The config folder is where jaci keeps its files: `jaci` inside `$XDG_CONFIG_HOME` when
-    /// that is set, else inside `~/.config`. The config file, `config.toml`, is in it. A setting
-    /// is written as `[section].key`, so `[encode].width` is the `width` key in the `[encode]`
-    /// section.
+    /// that is set, else inside `~/.config`; an empty `$XDG_CONFIG_HOME` counts as not set. In
+    /// it, the config file, `config.toml`, holds your settings, each written as
+    /// `[section].key`, so `[encode].width` is the `width` key in the `[encode]` section.
+    /// Default: the file that `[banner].image` names in the config file, else `art.ansi` in the
+    /// config folder.
     ///
     /// With -o, jaci writes only that file and leaves the saved image and the sized art alone.
     /// Without it, jaci also keeps your image as the saved image and deletes the sized art. The
     /// saved image is a copy of your image, a PNG named `image.png` in the config folder, shrunk
-    /// to at most 2 × `[encode].max_width` pixels wide (120 by default) when it is wider. The
-    /// sized art is the set of art files, one for each width, that `jaci banner` makes from the
-    /// saved image; deleting it makes `jaci banner` write them again from the new image.
+    /// to at most 120 pixels wide when it is wider (twice `[encode].max_width`, whose default
+    /// is 60). The sized art is the set of art files, one for each width, that `jaci banner`
+    /// makes from the saved image; deleting it makes `jaci banner` write them again from the
+    /// new image.
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
     /// What the art is drawn with. Pick ascii for ordinary text characters; pick halfblock,
@@ -184,15 +277,16 @@ struct EncodeArgs {
     /// their characters stands for more of the image. Default: the `mode` key of `[encode]` in
     /// the config file, else ascii.
     ///
-    /// A pixel is one dot of the image. A cell is one place for a character on the terminal's
-    /// grid of text, and the art has one character in each cell. The modes differ in how many
-    /// pixels one cell shows, as the entries below say.
+    /// A cell is one place for a character on the terminal's grid of text, and the art has one
+    /// character in each cell. The modes differ in how many pixels one cell shows, as the
+    /// entries below say.
     #[arg(short, long)]
     mode: Option<Mode>,
     /// How ascii mode picks each character and what colour it draws it in; the other modes
     /// ignore it. Choose it for the look: plain makes no change to the image, while the other
-    /// three stretch its contrast and brighten the characters, which keeps dark images
-    /// readable on a dark terminal. Default: the `ascii_style` key of `[encode]`, else bright.
+    /// three stretch its contrast, the gap between its darkest and brightest parts, and
+    /// brighten the characters, which keeps dark images readable on a dark terminal. Default:
+    /// the `ascii_style` key of `[encode]`, else bright.
     ///
     /// The stretching measures the image's darkest and brightest level without the 2 % darkest
     /// and the 2 % brightest pixels, so a few extreme pixels cannot flatten the rest. Those
@@ -201,8 +295,8 @@ struct EncodeArgs {
     #[arg(long, value_name = "STYLE")]
     ascii_style: Option<AsciiStyle>,
     /// How wide the art is, in columns: one column is one character cell across. Pick it to fit
-    /// the pane or terminal the art will be shown in; the height follows from the image's shape
-    /// and --ratio, so the picture keeps its proportions.
+    /// the terminal window, or the split of it, that the art will be shown in; the height
+    /// follows from the image's shape and --ratio, so the picture keeps its proportions.
     ///
     /// Default: the `width` key of `[encode]`, else 80. It must be at least 1 and cannot be
     /// combined with --scale; --full and --auto, when given, win over it.
@@ -234,13 +328,13 @@ struct EncodeArgs {
     /// modes and 200 in quadrant and braille modes. Pick it to keep all the detail of the
     /// image; the art can be much wider than your terminal.
     ///
-    /// Art whose grid would hold more than 33 million pixels (2^25) is refused as too large.
-    /// Off by default; it wins over --auto, --width, --scale and the config file's width.
+    /// Art whose grid would hold more than 2^25 (about 33.5 million) pixels is refused as too
+    /// large. Off by default; it wins over --auto, --width, --scale and the config file's width.
     #[arg(long)]
     full: bool,
-    /// Makes the art as wide as the terminal jaci runs in, so it fills the window or pane. jaci
-    /// measures the terminal its output goes to, else the one its error output goes to, else
-    /// the one its input comes from; if none of them is a terminal, it stops with an error.
+    /// Makes the art as wide as the terminal jaci runs in, so it fills the window or its split.
+    /// jaci measures the terminal its output goes to, else the one its error output goes to,
+    /// else the one its input comes from; if none of them is a terminal, it stops with an error.
     ///
     /// Off by default. It wins over --width, --scale and the config file's width, but --full
     /// wins over it.
