@@ -187,7 +187,30 @@ impl ValueEnum for Mode {
     }
 
     fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(self.name()))
+        let help = match self {
+            Self::Ascii => {
+                "One pixel per character: each pixel's brightness picks the character \
+                 from a set of characters running from the darkest to the brightest, \
+                 ` .:-=+*#%@` unless you choose another. The default."
+            }
+            Self::Halfblock => {
+                "Each character cell shows two pixels stacked: the character ▀ is \
+                 drawn in the colour of the top pixel, over a background in the colour \
+                 of the bottom pixel. Full colour, with twice the detail of ascii \
+                 across the height."
+            }
+            Self::Quadrant => {
+                "Each character cell shows a block of 2x2 pixels, drawn with block \
+                 characters such as ▚ in two colours per cell, a foreground and a \
+                 background: two pixels across as well as two down."
+            }
+            Self::Braille => {
+                "Each character cell shows a block of 2 pixels across and 4 down, drawn \
+                 with braille characters such as ⣿ in one average colour per cell. It \
+                 draws the finest shapes, but a cell has no second colour."
+            }
+        };
+        Some(PossibleValue::new(self.name()).help(help))
     }
 }
 
@@ -197,7 +220,32 @@ impl ValueEnum for AsciiStyle {
     }
 
     fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(self.name()))
+        let help = match self {
+            Self::Plain => {
+                "The character is picked by the pixel's brightness and drawn in the \
+                 pixel's own colour, with no change to the image's contrast or \
+                 brightness. Dark parts of the image can therefore be hard to see on a \
+                 dark terminal."
+            }
+            Self::Bright => {
+                "Stretches the contrast of the image between its darkest and brightest \
+                 parts, leaving out the darkest and brightest 2 % of the pixels (the \
+                 2nd and 98th percentile), and lifts each character in brightness. \
+                 The default."
+            }
+            Self::Dense => {
+                "As bright, but picks each character from a set of 70 characters \
+                 instead of 10, so the steps between light and dark are finer and the \
+                 shading is smoother. --charset replaces the set."
+            }
+            Self::Tinted => {
+                "As bright, but the cell behind each character is filled with a dim \
+                 background: the colour of its pixel at 40 % of its strength. The \
+                 characters themselves are drawn as in bright, on top of that \
+                 background."
+            }
+        };
+        Some(PossibleValue::new(self.name()).help(help))
     }
 }
 
