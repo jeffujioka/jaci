@@ -84,7 +84,6 @@ struct InitArgs {
     ascii_style: Option<AsciiStyle>,
     /// Replace an existing config without asking.
     #[arg(short, long)]
-    #[allow(dead_code)] // The overwrite question does not read it yet.
     force: bool,
 }
 
@@ -358,8 +357,8 @@ fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
         let mut input = io::stdin().lock();
         let mut output = io::stdout().lock();
         // Any entry counts, a dangling symlink too: the write would replace
-        // the file it names.
-        if fs::symlink_metadata(&config_path).is_ok() {
+        // the file it names, unless `--force` already answers the question.
+        if !args.force && fs::symlink_metadata(&config_path).is_ok() {
             init::confirm_overwrite(&mut input, &mut output, &config_path)?;
         }
         // Without an image, the check above leaves only interactive init.

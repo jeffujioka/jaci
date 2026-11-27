@@ -662,3 +662,100 @@ fn interactive_style_with_mismatching_answer_stops_init() {
     );
     assert!(!env.config_folder().exists());
 }
+
+#[test]
+fn force_replaces_config_without_asking() {
+    let env = Env::with_config("# mine\n");
+
+    let output = env.jaci(&["init", "-f", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_full_config(&env, &Settings::default());
+    assert!(env.art_path().exists());
+    assert!(env.config_folder().join("image.png").exists());
+    assert!(env.cache_path().exists());
+}
+
+#[test]
+fn force_with_no_config_changes_nothing() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "--force", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(stderr(&output), "");
+    assert_full_config(&env, &Settings::default());
+}
+
+#[test]
+fn force_writes_through_a_symlinked_config() {
+    let env = Env::new();
+    let dotfiles = env.home().join("dotfiles");
+    let target = dotfiles.join("config.toml");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::write(&target, "# mine\n").unwrap();
+    fs::create_dir_all(env.config_folder()).unwrap();
+    symlink(&target, env.config_path()).unwrap();
+
+    let output = env.jaci(&["init", "-f", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let link = fs::symlink_metadata(env.config_path()).unwrap();
+    assert!(link.file_type().is_symlink());
+    assert_eq!(fs::read_link(env.config_path()).unwrap(), target);
+    assert_full_config(&env, &Settings::default());
+}
+
+#[test]
+fn force_works_with_minimal() {
+    let env = Env::with_config("# mine\n");
+
+    let output = env.jaci(&["init", "--minimal", "-f", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    let text = env.config_text();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(lines[1].starts_with("image = "), "{text}");
+    assert_eq!(
+        lines[2..],
+        ["[[banner.text.blocks]]", r#"content = "Host: {hostname}""#]
+    );
+    assert!(env.config_folder().join("image.png").exists());
+}
+
+#[test]
+fn force_works_with_interactive_init() {
+    let env = Env::with_config("# mine\n");
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "-f", IMAGE],
+        &format!("braille\n40\n\nn\n{}", "\n".repeat(5)),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(!stdout.contains("already exists"), "{stdout}");
+    let mut settings = settings(Mode::Braille, AsciiStyle::Bright, 40);
+    settings.shown[1] = false;
+    assert_full_config(&env, &settings);
+    assert!(!env.config_text().contains("{os}"));
+}
+
+#[test]
+fn force_keeps_the_other_checks() {
+    let env = Env::with_config("# mine\n");
+
+    let output = env.jaci(&["init", "-f", "missing.png"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        format!("jaci: image not found: missing.png\n{HELP_LINE}\n")
+    );
+    assert_eq!(env.config_text(), "# mine\n");
+    assert!(!env.art_path().exists());
+}
