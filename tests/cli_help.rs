@@ -43,7 +43,7 @@ fn piped_help_wraps_at_100_columns() {
     assert!(longest_line(&help) <= 100, "{help}");
     let text = one_line(&help);
     for description in [
-        "The art file to write. Default: the file that `image` names in the `[banner]` section of the config file, else `art.ansi` in the config folder.",
+        "Default: the file that `[banner].image` names in the config file, else `art.ansi` in the config folder.",
         "Default: the `mode` key of `[encode]` in the config file, else ascii.",
         "Default: the `ascii_style` key of `[encode]`, else bright.",
         "Default: the `charset` key of `[encode]`, else the ascii style's own",
@@ -256,15 +256,16 @@ fn dash_h_prints_the_same_page_as_dash_dash_help() {
 
 /// The options and arguments `help` lists, each with the words of its entry
 /// under its own line. An option starts at indent 2, or at indent 6 when it
-/// has no short form, with `-`; an argument at indent 2 with `<`. Its entry
-/// runs to the next blank line. The value entries are deeper.
+/// has no short form, with `-`; an argument at indent 2 with `<` or, when it
+/// is optional, `[`. Its entry runs to the next blank line. The value
+/// entries are deeper.
 fn explanation_lengths(help: &str) -> Vec<(&str, usize)> {
     let lines: Vec<&str> = help.lines().collect();
     (0..lines.len())
         .filter(|&at| {
             let text = lines[at].trim_start();
             match lines[at].len() - text.len() {
-                2 => text.starts_with(['-', '<']),
+                2 => text.starts_with(['-', '<', '[']),
                 6 => text.starts_with('-'),
                 _ => false,
             }
@@ -280,9 +281,10 @@ fn explanation_lengths(help: &str) -> Vec<(&str, usize)> {
         .collect()
 }
 
-#[test]
-fn every_encode_option_is_explained() {
-    let output = Env::new().jaci(&["encode", "--help"]);
+/// Asserts that `jaci <command> --help` has exactly `expected` entries other
+/// than `-h, --help`, each holding at least 20 words under its own line.
+fn assert_every_entry_is_explained(command: &str, expected: usize) {
+    let output = Env::new().jaci(&[command, "--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -291,9 +293,26 @@ fn every_encode_option_is_explained() {
         .filter(|(line, _)| !line.starts_with("-h, --help"))
         .collect();
 
-    // <IMAGE> and the nine options other than -h.
-    assert_eq!(entries.len(), 10, "{entries:?}\n{help}");
+    assert_eq!(entries.len(), expected, "{entries:?}\n{help}");
     for (line, words) in entries {
         assert!(words >= 20, "`{line}` has {words} words under it\n{help}");
     }
+}
+
+#[test]
+fn every_encode_option_is_explained() {
+    // <IMAGE> and the nine options other than -h.
+    assert_every_entry_is_explained("encode", 10);
+}
+
+#[test]
+fn every_init_option_is_explained() {
+    // [IMAGE] and --minimal, -i, -m, --ascii-style and -f.
+    assert_every_entry_is_explained("init", 6);
+}
+
+#[test]
+fn every_banner_option_is_explained() {
+    // [ART] and --refresh-cache.
+    assert_every_entry_is_explained("banner", 2);
 }
