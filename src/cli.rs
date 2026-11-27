@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use clap::builder::PossibleValue;
 use clap::builder::styling::{AnsiColor, Effects, Style, Styles};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 
 use crate::art_file::{self, Art, ArtFileError};
 use crate::atomic_file;
@@ -67,6 +67,7 @@ struct Cli {
 enum Command {
     #[command(
         about = "Encode an image into an art file",
+        disable_help_flag = true,
         help_template = COMMAND_HELP_TEMPLATE,
         before_help = "Encode an image into an art file; without --output, also keep the \
                        image as the saved image and delete the sized art"
@@ -81,6 +82,7 @@ enum Command {
     Cache,
     #[command(
         about = "Show the art and text panel for the pane",
+        disable_help_flag = true,
         help_template = COMMAND_HELP_TEMPLATE,
         before_help = "Show the art and the text panel laid out for the pane, when stdout is \
                        a terminal: the art sized from the saved image when there is one, \
@@ -89,11 +91,21 @@ enum Command {
     Banner(BannerArgs),
     #[command(
         about = "Set jaci up from an image",
+        disable_help_flag = true,
         help_template = COMMAND_HELP_TEMPLATE,
         before_help = "Set jaci up: write the config, keep the image as the saved image, \
                        encode it into the art file and write the system info cache"
     )]
     Init(InitArgs),
+}
+
+/// The help flag of the commands with a thorough page: `-h` and `--help` both
+/// print it, so neither one points to the other.
+#[derive(Debug, Args)]
+struct ThoroughHelp {
+    /// Print help.
+    #[arg(short, long, action = ArgAction::HelpLong)]
+    help: Option<bool>,
 }
 
 /// `jaci init`'s arguments.
@@ -119,6 +131,8 @@ struct InitArgs {
     /// Replace an existing config without asking.
     #[arg(short, long)]
     force: bool,
+    #[command(flatten)]
+    help: ThoroughHelp,
 }
 
 /// `jaci banner`'s arguments.
@@ -131,6 +145,8 @@ struct BannerArgs {
     /// Write the system info cache first, as `jaci cache` does.
     #[arg(long)]
     refresh_cache: bool,
+    #[command(flatten)]
+    help: ThoroughHelp,
 }
 
 /// `jaci encode`'s arguments, each `None` or `false` when not given.
@@ -179,6 +195,8 @@ struct EncodeArgs {
     /// else the ascii style's own].
     #[arg(long, value_parser = parse_charset)]
     charset: Option<Charset>,
+    #[command(flatten)]
+    help: ThoroughHelp,
 }
 
 impl ValueEnum for Mode {
