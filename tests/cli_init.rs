@@ -562,3 +562,103 @@ fn init_mismatch_found_before_overwrite_question() {
     assert_eq!(env.config_text(), "# mine\n");
     assert!(!env.art_path().exists());
 }
+
+#[test]
+fn interactive_mode_option_answers_mode_and_style_questions() {
+    let env = Env::new();
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "-m", "braille", IMAGE],
+        &format!("40\n{}", "\n".repeat(7)),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(stdout.starts_with("Width in columns [80]: "), "{stdout}");
+    assert!(!stdout.contains("Render mode"), "{stdout}");
+    assert!(!stdout.contains("Ascii style"), "{stdout}");
+    assert_full_config(&env, &settings(Mode::Braille, AsciiStyle::Bright, 40));
+    assert_eq!(read_art(&env.art_path()).columns(), 40);
+}
+
+#[test]
+fn interactive_ascii_mode_option_still_asks_style() {
+    let env = Env::new();
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "-m", "ascii", IMAGE],
+        &format!("tinted\n40\n{}", "\n".repeat(7)),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(
+        stdout.starts_with(
+            "Ascii style (plain, bright, dense, tinted) [bright]: Width in columns [80]: "
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Render mode"), "{stdout}");
+    assert_full_config(&env, &settings(Mode::Ascii, AsciiStyle::Tinted, 40));
+}
+
+#[test]
+fn interactive_style_option_answers_style_question() {
+    let env = Env::new();
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "--ascii-style", "dense", IMAGE],
+        &format!("ascii\n40\n{}", "\n".repeat(7)),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(
+        stdout.starts_with(
+            "Render mode (ascii, halfblock, quadrant, braille) [ascii]: Width in columns [80]: "
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Ascii style"), "{stdout}");
+    assert_full_config(&env, &settings(Mode::Ascii, AsciiStyle::Dense, 40));
+}
+
+#[test]
+fn interactive_both_options_leave_width_and_rows() {
+    let env = Env::new();
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "-m", "ascii", "--ascii-style", "plain", IMAGE],
+        &format!("40\n\nn\n{}", "\n".repeat(5)),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(stdout.starts_with("Width in columns [80]: "), "{stdout}");
+    assert_eq!(stdout.matches("Show ").count(), 7, "{stdout}");
+    let mut settings = settings(Mode::Ascii, AsciiStyle::Plain, 40);
+    settings.shown[1] = false;
+    assert_full_config(&env, &settings);
+    assert!(!env.config_text().contains("{os}"));
+}
+
+#[test]
+fn interactive_style_with_mismatching_answer_stops_init() {
+    let env = Env::new();
+
+    let output = env.jaci_with_input(
+        &["init", "-i", "--ascii-style", "dense", IMAGE],
+        "braille\n",
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        format!("{MISMATCH_HEAD} braille\n{HELP_LINE}\n")
+    );
+    assert_eq!(
+        stdout(&output),
+        "Render mode (ascii, halfblock, quadrant, braille) [ascii]: "
+    );
+    assert!(!env.config_folder().exists());
+}

@@ -503,9 +503,13 @@ pub fn ask_image(
 
 /// Asks for the render mode, the ascii style when that mode is ascii, the
 /// width, then each block's question, an empty answer taking the default.
+/// A `mode` or `style` option answers its own question, which is not asked
+/// (D4).
 ///
 /// # Errors
 ///
+/// [`InitError::StyleNeedsAscii`] when `style` is given and the mode, given
+/// or answered, is not ascii, right after the mode answer;
 /// [`InitError::InvalidMode`], [`InitError::InvalidStyle`],
 /// [`InitError::InvalidWidth`] or [`InitError::InvalidAnswer`] at the first
 /// answer that is not valid, and [`InitError::Prompt`] when a question cannot
@@ -513,23 +517,33 @@ pub fn ask_image(
 pub fn ask_settings(
     input: &mut impl BufRead,
     output: &mut impl Write,
+    mode: Option<Mode>,
+    style: Option<AsciiStyle>,
 ) -> Result<Settings, InitError> {
     let defaults = Settings::default();
-    let question = format!(
-        "Render mode ({}) [{}]: ",
-        Mode::names(),
-        defaults.mode.name()
-    );
-    let mode = parse_mode(&ask(input, output, &question)?, defaults.mode)?;
-    let ascii_style = if mode == Mode::Ascii {
+    let mode = match mode {
+        Some(mode) => mode,
+        None => {
+            let question = format!(
+                "Render mode ({}) [{}]: ",
+                Mode::names(),
+                defaults.mode.name()
+            );
+            parse_mode(&ask(input, output, &question)?, defaults.mode)?
+        }
+    };
+    // Stops a style option with a mode other than ascii, given or answered
+    // (D3).
+    let given = Settings::from_options(Some(mode), style)?;
+    let ascii_style = if style.is_none() && mode == Mode::Ascii {
         let question = format!(
             "Ascii style ({}) [{}]: ",
             AsciiStyle::names(),
-            defaults.ascii_style.name()
+            given.ascii_style.name()
         );
-        parse_style(&ask(input, output, &question)?, defaults.ascii_style)?
+        parse_style(&ask(input, output, &question)?, given.ascii_style)?
     } else {
-        defaults.ascii_style
+        given.ascii_style
     };
     let question = format!("Width in columns [{}]: ", defaults.width);
     let width = parse_width(&ask(input, output, &question)?, defaults.width)?;
