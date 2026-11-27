@@ -456,6 +456,40 @@ fn help_tells_of_the_saved_image() {
     assert!(help.contains("keep the image as the saved image"), "{help}");
 }
 
+#[test]
+fn help_lists_the_init_options() {
+    let output = Env::new().jaci(&["init", "--help"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let help = stdout(&output);
+    for name in ["-m, --mode", "--ascii-style", "-f, --force"] {
+        assert!(help.contains(name), "{name} missing from:\n{help}");
+    }
+    assert!(help.contains("keep the image as the saved image"), "{help}");
+}
+
+#[test]
+fn init_mode_option_with_minimal_is_refused() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "--minimal", "-m", "braille", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--minimal"), "{}", stderr(&output));
+    assert!(!env.config_folder().exists());
+}
+
+#[test]
+fn init_style_option_with_minimal_is_refused() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "--minimal", "--ascii-style", "dense", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--minimal"), "{}", stderr(&output));
+    assert!(!env.config_folder().exists());
+}
+
 const MISMATCH_HEAD: &str = "jaci: --ascii-style needs the ascii render mode, but the mode is";
 
 #[test]

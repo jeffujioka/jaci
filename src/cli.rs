@@ -76,12 +76,16 @@ struct InitArgs {
     #[arg(short, long)]
     interactive: bool,
     /// The render mode [default: ascii].
-    #[arg(short, long)]
+    #[arg(short, long, conflicts_with = "minimal")]
     mode: Option<Mode>,
     /// How ascii mode picks and colours its characters; needs the ascii
     /// mode [default: bright].
-    #[arg(long, value_name = "STYLE")]
+    #[arg(long, value_name = "STYLE", conflicts_with = "minimal")]
     ascii_style: Option<AsciiStyle>,
+    /// Replace an existing config without asking.
+    #[arg(short, long)]
+    #[allow(dead_code)] // The overwrite question does not read it yet.
+    force: bool,
 }
 
 /// `jaci banner`'s arguments.
@@ -371,8 +375,8 @@ fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
         };
         (image, settings)
     };
-    // `--minimal` leaves the `[encode]` keys out, and as it rules out `-i`
-    // its settings are their defaults.
+    // `--minimal` leaves the `[encode]` keys out, and as it rules out `-i`,
+    // `--mode` and `--ascii-style`, its settings are the defaults.
     let encode = settings.encode();
     let fit = size::fit(&image, encode.mode, &config_sizing(&encode))?;
     let art = init::image_value(&folder.join(config::DEFAULT_IMAGE), home)?;
