@@ -6,7 +6,9 @@ mod common;
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use common::{Env, HELP_LINE, content_block, read_art, read_cache, read_png, stderr, stdout};
+use common::{
+    Env, HELP_LINE, content_block, one_line, read_art, read_cache, read_png, stderr, stdout,
+};
 use jaci::cache;
 use jaci::config::{Banner, Block, Config, Encode, Text, Valign};
 use jaci::init::{self, Settings};
@@ -452,7 +454,7 @@ fn help_tells_of_the_saved_image() {
     let output = Env::new().jaci(&["init", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let help = stdout(&output);
+    let help = one_line(&stdout(&output));
     assert!(help.contains("keep the image as the saved image"), "{help}");
 }
 
@@ -461,7 +463,7 @@ fn help_lists_the_init_options() {
     let output = Env::new().jaci(&["init", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let help = stdout(&output);
+    let help = one_line(&stdout(&output));
     for name in ["-m, --mode", "--ascii-style", "-f, --force"] {
         assert!(help.contains(name), "{name} missing from:\n{help}");
     }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{
     Env, HELP_LINE, TerminalRun, assert_quiet_success, config_with, in_terminal, in_terminal_sized,
-    read_art, read_cache, stderr, stdout,
+    one_line, read_art, read_cache, stderr, stdout,
 };
 use jaci::sysinfo::StaticVariable::Hostname;
 use tempfile::TempDir;
@@ -457,7 +457,7 @@ fn help_tells_of_the_layout_and_the_saved_image() {
     let output = Env::new().jaci(&["banner", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let help = stdout(&output);
+    let help = one_line(&stdout(&output));
     assert!(help.contains("laid out for the pane"), "{help}");
     assert!(help.contains("sized from the saved image"), "{help}");
     assert!(help.contains("instead of the sized art"), "{help}");

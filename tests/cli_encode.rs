@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{Env, HELP_LINE, plain, read_art, read_png, stderr, stdout};
+use common::{Env, HELP_LINE, one_line, plain, read_art, read_png, stderr, stdout};
 use tempfile::TempDir;
 
 const IMAGE: &str = "test_fixtures/4x4.png";
@@ -410,7 +410,7 @@ fn help_tells_of_the_saved_image() {
     let output = Env::new().jaci(&["encode", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let help = stdout(&output);
+    let help = one_line(&stdout(&output));
     assert!(help.contains("keep the image as the saved image"), "{help}");
     assert!(help.contains("delete the sized art"), "{help}");
 }
