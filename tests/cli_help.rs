@@ -97,3 +97,17 @@ fn command_help_keeps_the_full_text() {
         assert!(text.contains(phrase), "{phrase}\n{text}");
     }
 }
+
+#[test]
+fn root_help_closes_with_the_footer() {
+    let output = Env::new().jaci(&["--help"]);
+    assert!(output.status.success());
+    let help = stdout(&output);
+
+    let last = help.lines().rev().find(|line| !line.trim().is_empty());
+    assert_eq!(
+        last,
+        Some("Run 'jaci COMMAND --help' for more information on a command."),
+        "{help}"
+    );
+}
