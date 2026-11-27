@@ -1,4 +1,4 @@
-//! The help output of `jaci`: how it wraps at the terminal width.
+//! The help output of `jaci`: its texts, its colours and how it wraps at the terminal width.
 
 mod common;
 
