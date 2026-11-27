@@ -223,3 +223,33 @@ fn init_shows_the_same_value_entries() {
 
     assert_eq!(entries_of(&init, &all), entries_of(&encode, &all));
 }
+
+#[test]
+fn dash_h_prints_the_same_page_as_dash_dash_help() {
+    for command in ["encode", "init", "banner"] {
+        let short = stdout(&Env::new().jaci(&[command, "-h"]));
+        let long = stdout(&Env::new().jaci(&[command, "--help"]));
+
+        assert!(!short.is_empty(), "`{command} -h` printed nothing");
+        assert_eq!(short, long, "`{command}`: -h differs from --help");
+    }
+
+    let help = stdout(&Env::new().jaci(&["encode", "-h"]));
+    let lines: Vec<&str> = help.lines().collect();
+    let options = lines.iter().position(|line| *line == "Options:").unwrap();
+    let mut entries = 0;
+    for at in options + 1..lines.len() {
+        let indent = lines[at].len() - lines[at].trim_start().len();
+        if matches!(indent, 2 | 6) && lines[at].trim_start().starts_with('-') {
+            entries += 1;
+            if at > options + 1 {
+                assert!(
+                    lines[at - 1].is_empty(),
+                    "no blank line above `{}`\n{help}",
+                    lines[at]
+                );
+            }
+        }
+    }
+    assert!(entries >= 9, "{entries} option entries\n{help}");
+}
