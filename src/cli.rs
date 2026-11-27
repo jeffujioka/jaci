@@ -39,7 +39,7 @@ const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 /// Encode images into 24-bit colour ANSI art and show them as a
 /// shell-startup banner.
 #[derive(Debug, Parser)]
-#[command(name = "jaci", version)]
+#[command(name = "jaci", version, max_term_width = 120)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

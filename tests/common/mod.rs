@@ -210,6 +210,13 @@ pub fn plain(text: &str) -> String {
     plain
 }
 
+/// `text` with every run of whitespace, line breaks included, as one space:
+/// a phrase of help text wrapped over several lines read as one.
+#[allow(dead_code)]
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A config whose text blocks are the `content` of each of `contents`.
 #[allow(dead_code)]
 pub fn config_with(contents: &[&str]) -> String {
