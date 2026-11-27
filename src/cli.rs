@@ -35,6 +35,10 @@ use crate::text;
 const HELP_LINE: &str = "Run 'jaci --help' or 'jaci init --help' for more details.";
 const SPINNER_FRAMES: [char; 4] = ['|', '/', '-', '\\'];
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
+/// A command's own help: its full text, set as `before_help`, takes the place
+/// of the one-line `about` the command list shows.
+const COMMAND_HELP_TEMPLATE: &str =
+    "{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}";
 
 /// Encode images into 24-bit colour ANSI art and show them as a
 /// shell-startup banner.
@@ -47,18 +51,34 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Encode an image into an art file; without --output, also keep the
-    /// image as the saved image and delete the sized art.
+    #[command(
+        about = "Encode an image into an art file",
+        help_template = COMMAND_HELP_TEMPLATE,
+        before_help = "Encode an image into an art file; without --output, also keep the \
+                       image as the saved image and delete the sized art"
+    )]
     Encode(EncodeArgs),
-    /// Write the system info cache: the values of the static variables the
-    /// config's text blocks use.
+    #[command(
+        about = "Write the system info cache",
+        help_template = COMMAND_HELP_TEMPLATE,
+        before_help = "Write the system info cache: the values of the static variables the \
+                       config's text blocks use"
+    )]
     Cache,
-    /// Show the art and the text panel laid out for the pane, when stdout is
-    /// a terminal: the art sized from the saved image when there is one,
-    /// else the art file.
+    #[command(
+        about = "Show the art and text panel for the pane",
+        help_template = COMMAND_HELP_TEMPLATE,
+        before_help = "Show the art and the text panel laid out for the pane, when stdout is \
+                       a terminal: the art sized from the saved image when there is one, \
+                       else the art file"
+    )]
     Banner(BannerArgs),
-    /// Set jaci up: write the config, keep the image as the saved image,
-    /// encode it into the art file and write the system info cache.
+    #[command(
+        about = "Set jaci up from an image",
+        help_template = COMMAND_HELP_TEMPLATE,
+        before_help = "Set jaci up: write the config, keep the image as the saved image, \
+                       encode it into the art file and write the system info cache"
+    )]
     Init(InitArgs),
 }
 

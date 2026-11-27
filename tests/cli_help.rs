@@ -51,3 +51,49 @@ fn wide_terminal_help_wraps_at_120_columns() {
     assert!(longest_line(&help) <= 120, "{help}");
     assert!(longest_line(&help) > 100, "{help}");
 }
+
+#[test]
+fn root_help_lists_short_summaries() {
+    let output = Env::new().jaci(&["--help"]);
+    assert!(output.status.success());
+    let help = stdout(&output);
+
+    let lines: Vec<&str> = help.lines().collect();
+    let listed = |line: &&str| {
+        ["encode", "cache", "banner", "init"]
+            .iter()
+            .any(|name| line.trim_start().starts_with(name))
+    };
+    for (name, summary) in [
+        ("encode", "Encode an image into an art file"),
+        ("cache", "Write the system info cache"),
+        ("banner", "Show the art and text panel for the pane"),
+        ("init", "Set jaci up from an image"),
+    ] {
+        let at = lines
+            .iter()
+            .position(|line| line.trim_start().starts_with(name) && line.contains(summary))
+            .unwrap_or_else(|| panic!("no `{name}` line with `{summary}`\n{help}"));
+        let next = lines[at + 1];
+        assert!(
+            next.trim().is_empty() || listed(&next) || next.trim_start().starts_with("help"),
+            "`{name}` takes more than one line\n{help}"
+        );
+    }
+    assert!(!help.contains("laid out for the pane"), "{help}");
+}
+
+#[test]
+fn command_help_keeps_the_full_text() {
+    let output = Env::new().jaci(&["banner", "--help"]);
+    assert!(output.status.success());
+    let text = one_line(&stdout(&output));
+
+    for phrase in [
+        "laid out for the pane",
+        "sized from the saved image",
+        "instead of the sized art",
+    ] {
+        assert!(text.contains(phrase), "{phrase}\n{text}");
+    }
+}
