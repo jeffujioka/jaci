@@ -43,7 +43,12 @@ const COMMAND_HELP_TEMPLATE: &str =
 /// Encode images into 24-bit colour ANSI art and show them as a
 /// shell-startup banner.
 #[derive(Debug, Parser)]
-#[command(name = "jaci", version, max_term_width = 120)]
+#[command(
+    name = "jaci",
+    version,
+    max_term_width = 120,
+    after_help = "Run 'jaci COMMAND --help' for more information on a command."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
