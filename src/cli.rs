@@ -75,6 +75,13 @@ struct InitArgs {
     /// when that mode is ascii, the width and which variables to show.
     #[arg(short, long)]
     interactive: bool,
+    /// The render mode [default: ascii].
+    #[arg(short, long)]
+    mode: Option<Mode>,
+    /// How ascii mode picks and colours its characters; needs the ascii
+    /// mode [default: bright].
+    #[arg(long, value_name = "STYLE")]
+    ascii_style: Option<AsciiStyle>,
 }
 
 /// `jaci banner`'s arguments.
@@ -334,6 +341,8 @@ fn run(cli: Cli) -> Result<(), CliError> {
 /// hold, then writes the config, the art file encoded as `jaci encode`
 /// encodes with the written config, the saved image and the cache.
 fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
+    // Options that disagree stop init before it asks anything (D3).
+    let option_settings = Settings::from_options(args.mode, args.ascii_style)?;
     if args.image.is_none() && !args.interactive {
         return Err(InitError::NoImage.into());
     }
@@ -358,7 +367,7 @@ fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
         let settings = if args.interactive {
             init::ask_settings(&mut input, &mut output)?
         } else {
-            Settings::default()
+            option_settings
         };
         (image, settings)
     };

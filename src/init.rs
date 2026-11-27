@@ -184,6 +184,25 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The defaults with the mode and ascii style the options name.
+    ///
+    /// # Errors
+    ///
+    /// [`InitError::StyleNeedsAscii`] when `style` is given and the mode,
+    /// given or default, is not ascii.
+    pub fn from_options(mode: Option<Mode>, style: Option<AsciiStyle>) -> Result<Self, InitError> {
+        let defaults = Self::default();
+        let mode = mode.unwrap_or(defaults.mode);
+        if style.is_some() && mode != Mode::Ascii {
+            return Err(InitError::StyleNeedsAscii(mode));
+        }
+        Ok(Self {
+            mode,
+            ascii_style: style.unwrap_or(defaults.ascii_style),
+            ..defaults
+        })
+    }
+
     /// The `[encode]` keys a config written with these settings holds: their
     /// mode, ascii style and width, every other key its default.
     pub fn encode(&self) -> Encode {
@@ -207,6 +226,8 @@ pub enum InitError {
     InvalidMode(String),
     /// The ascii style answer is not a style's name.
     InvalidStyle(String),
+    /// The ascii style option is given and the mode is not ascii.
+    StyleNeedsAscii(Mode),
     /// The width answer is not a whole number of at least 1.
     InvalidWidth(String),
     /// A yes or no answer is neither.
@@ -232,6 +253,11 @@ impl fmt::Display for InitError {
             Self::InvalidStyle(answer) => write!(f, "jaci: '{answer}' is not a valid ascii style"),
             Self::InvalidWidth(answer) => write!(f, "jaci: '{answer}' is not a valid width"),
             Self::InvalidAnswer(answer) => write!(f, "jaci: '{answer}' is not a valid answer"),
+            Self::StyleNeedsAscii(mode) => write!(
+                f,
+                "jaci: --ascii-style needs the ascii render mode, but the mode is {}",
+                mode.name()
+            ),
             Self::Prompt(source) => write!(f, "jaci: cannot ask init's questions: {source}"),
             Self::NotUtf8 { path } => write!(
                 f,
@@ -255,6 +281,7 @@ impl Error for InitError {
             | Self::InvalidStyle(_)
             | Self::InvalidWidth(_)
             | Self::InvalidAnswer(_)
+            | Self::StyleNeedsAscii(_)
             | Self::NotUtf8 { .. } => None,
         }
     }

@@ -455,3 +455,76 @@ fn help_tells_of_the_saved_image() {
     let help = stdout(&output);
     assert!(help.contains("keep the image as the saved image"), "{help}");
 }
+
+const MISMATCH_HEAD: &str = "jaci: --ascii-style needs the ascii render mode, but the mode is";
+
+#[test]
+fn init_mode_option_writes_that_mode() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "-m", "braille", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert_full_config(&env, &settings(Mode::Braille, AsciiStyle::Bright, 80));
+    assert_eq!(read_art(&env.art_path()).columns(), 80);
+}
+
+#[test]
+fn init_style_option_writes_that_style() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "--ascii-style", "tinted", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert_full_config(&env, &settings(Mode::Ascii, AsciiStyle::Tinted, 80));
+    assert_eq!(read_art(&env.art_path()).columns(), 80);
+}
+
+#[test]
+fn init_ascii_mode_and_style_go_ahead_silently() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "--mode", "ascii", "--ascii-style", "dense", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert_full_config(&env, &settings(Mode::Ascii, AsciiStyle::Dense, 80));
+}
+
+#[test]
+fn init_style_with_another_mode_stops_init() {
+    let env = Env::new();
+
+    let output = env.jaci(&["init", "-m", "braille", "--ascii-style", "dense", IMAGE]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        format!("{MISMATCH_HEAD} braille\n{HELP_LINE}\n")
+    );
+    assert!(!env.config_folder().exists());
+}
+
+#[test]
+fn init_mismatch_found_before_overwrite_question() {
+    let env = Env::with_config("# mine\n");
+
+    let output = env.jaci_with_input(
+        &["init", "-m", "halfblock", "--ascii-style", "dense", IMAGE],
+        "y\n",
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!("{MISMATCH_HEAD} halfblock\n{HELP_LINE}\n")
+    );
+    assert_eq!(env.config_text(), "# mine\n");
+    assert!(!env.art_path().exists());
+}
