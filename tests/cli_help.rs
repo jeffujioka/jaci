@@ -130,7 +130,8 @@ fn root_help_closes_with_the_footer() {
 #[test]
 fn terminal_help_is_coloured() {
     let env = Env::new();
-    let command = env.command(&["--help"]);
+    let mut command = env.command(&["--help"]);
+    command.env("TERM", "xterm-256color");
     let run = in_terminal_sized(command, 100, 40);
     assert!(run.status.success(), "{run:?}");
 
