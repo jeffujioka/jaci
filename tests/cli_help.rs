@@ -43,10 +43,10 @@ fn piped_help_wraps_at_100_columns() {
     assert!(longest_line(&help) <= 100, "{help}");
     let text = one_line(&help);
     for description in [
-        "The art file to write [default: [banner].image, else <config folder>/art.ansi]",
-        "The render mode [default: [encode].mode, else ascii]",
-        "How ascii mode picks and colours its characters [default: [encode].ascii_style, else bright]",
-        "The ascii mode characters, darkest first [default: [encode].charset, else the ascii style's own]",
+        "The art file to write. Default: the file that `image` names in the `[banner]` section of the config file, else `art.ansi` in the config folder.",
+        "Default: the `mode` key of `[encode]` in the config file, else ascii.",
+        "Default: the `ascii_style` key of `[encode]`, else bright.",
+        "Default: the `charset` key of `[encode]`, else the ascii style's own",
     ] {
         assert!(text.contains(description), "{description}\n{help}");
     }
@@ -152,7 +152,7 @@ fn starts_entry(line: &str, name: &str) -> bool {
 }
 
 /// The entry of `name` in `help`: its line and the lines under it up to the
-/// next line a value of `help_values` starts or the next blank line.
+/// next line a value of `values` starts or the next blank line.
 fn entry<'a>(help: &'a str, name: &str, values: &[&str]) -> Vec<&'a str> {
     let lines: Vec<&str> = help.lines().collect();
     let starts: Vec<usize> = (0..lines.len())
@@ -171,8 +171,8 @@ fn entry<'a>(help: &'a str, name: &str, values: &[&str]) -> Vec<&'a str> {
 }
 
 /// Asserts that `help` has an entry of at least 3 lines for each of `names`
-/// and returns the entries of all eight values in the order of
-/// `RENDER_MODES` then `ASCII_STYLES`.
+/// and returns those entries, in the order of `names`; the names are values
+/// of `RENDER_MODES` or `ASCII_STYLES`.
 fn entries_of<'a>(help: &'a str, names: &[&str]) -> Vec<Vec<&'a str>> {
     let all: Vec<&str> = RENDER_MODES.into_iter().chain(ASCII_STYLES).collect();
     names
@@ -252,4 +252,48 @@ fn dash_h_prints_the_same_page_as_dash_dash_help() {
         }
     }
     assert!(entries >= 9, "{entries} option entries\n{help}");
+}
+
+/// The options and arguments `help` lists, each with the words of its entry
+/// under its own line. An option starts at indent 2, or at indent 6 when it
+/// has no short form, with `-`; an argument at indent 2 with `<`. Its entry
+/// runs to the next blank line. The value entries are deeper.
+fn explanation_lengths(help: &str) -> Vec<(&str, usize)> {
+    let lines: Vec<&str> = help.lines().collect();
+    (0..lines.len())
+        .filter(|&at| {
+            let text = lines[at].trim_start();
+            match lines[at].len() - text.len() {
+                2 => text.starts_with(['-', '<']),
+                6 => text.starts_with('-'),
+                _ => false,
+            }
+        })
+        .map(|at| {
+            let words = lines[at + 1..]
+                .iter()
+                .take_while(|line| !line.trim().is_empty())
+                .map(|line| line.split_whitespace().count())
+                .sum();
+            (lines[at].trim(), words)
+        })
+        .collect()
+}
+
+#[test]
+fn every_encode_option_is_explained() {
+    let output = Env::new().jaci(&["encode", "--help"]);
+    assert!(output.status.success());
+    let help = stdout(&output);
+
+    let entries: Vec<(&str, usize)> = explanation_lengths(&help)
+        .into_iter()
+        .filter(|(line, _)| !line.starts_with("-h, --help"))
+        .collect();
+
+    // <IMAGE> and the nine options other than -h.
+    assert_eq!(entries.len(), 10, "{entries:?}\n{help}");
+    for (line, words) in entries {
+        assert!(words >= 20, "`{line}` has {words} words under it\n{help}");
+    }
 }

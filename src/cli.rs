@@ -152,20 +152,60 @@ struct BannerArgs {
 /// `jaci encode`'s arguments, each `None` or `false` when not given.
 #[derive(Debug, Args)]
 struct EncodeArgs {
-    /// The image: PNG, JPEG, WebP, BMP, GIF (its first frame) or TIFF.
+    /// The picture to turn into art: the path of an image file, which is a grid of pixels, its
+    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; jaci
+    /// tells the format from what is inside the file, not from its name. Parts of the image that
+    /// are fully transparent stay empty in the art.
+    ///
+    /// The art is written to an art file: a text file with one line per row of characters, each
+    /// coloured with ANSI escape codes, which are short codes a terminal reads as "switch to
+    /// this colour". jaci uses 24-bit colour, meaning any of about 16 million colours, and
+    /// shrinks or enlarges the image's grid of pixels to the size of the art.
     image: PathBuf,
-    /// The art file to write [default: [banner].image, else
-    /// <config folder>/art.ansi].
+    /// The art file to write. Default: the file that `image` names in the `[banner]` section
+    /// of the config file, else `art.ansi` in the config folder. Folders missing from the path
+    /// are created, and an existing file is replaced.
+    ///
+    /// The config folder is where jaci keeps its files: `jaci` inside `$XDG_CONFIG_HOME` when
+    /// that is set, else inside `~/.config`. The config file, `config.toml`, is in it. A setting
+    /// is written as `[section].key`, so `[encode].width` is the `width` key in the `[encode]`
+    /// section.
+    ///
+    /// With -o, jaci writes only that file and leaves the saved image and the sized art alone.
+    /// Without it, jaci also keeps your image as the saved image and deletes the sized art. The
+    /// saved image is a copy of your image, a PNG named `image.png` in the config folder, shrunk
+    /// to at most 2 × `[encode].max_width` pixels wide (120 by default) when it is wider. The
+    /// sized art is the set of art files, one for each width, that `jaci banner` makes from the
+    /// saved image; deleting it makes `jaci banner` write them again from the new image.
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
-    /// The render mode [default: [encode].mode, else ascii].
+    /// What the art is drawn with. Pick ascii for ordinary text characters; pick halfblock,
+    /// quadrant or braille to show more detail in the same number of columns, because each of
+    /// their characters stands for more of the image. Default: the `mode` key of `[encode]` in
+    /// the config file, else ascii.
+    ///
+    /// A pixel is one dot of the image. A cell is one place for a character on the terminal's
+    /// grid of text, and the art has one character in each cell. The modes differ in how many
+    /// pixels one cell shows, as the entries below say.
     #[arg(short, long)]
     mode: Option<Mode>,
-    /// How ascii mode picks and colours its characters [default:
-    /// [encode].ascii_style, else bright].
+    /// How ascii mode picks each character and what colour it draws it in; the other modes
+    /// ignore it. Choose it for the look: plain makes no change to the image, while the other
+    /// three stretch its contrast and brighten the characters, which keeps dark images
+    /// readable on a dark terminal. Default: the `ascii_style` key of `[encode]`, else bright.
+    ///
+    /// The stretching measures the image's darkest and brightest level without the 2 % darkest
+    /// and the 2 % brightest pixels, so a few extreme pixels cannot flatten the rest. Those
+    /// limits are called the 2nd and 98th percentile: the level that 2 % of the pixels fall
+    /// below, and the level that 98 % fall below.
     #[arg(long, value_name = "STYLE")]
     ascii_style: Option<AsciiStyle>,
-    /// The art's width in columns [default: [encode].width, else 80].
+    /// How wide the art is, in columns: one column is one character cell across. Pick it to fit
+    /// the pane or terminal the art will be shown in; the height follows from the image's shape
+    /// and --ratio, so the picture keeps its proportions.
+    ///
+    /// Default: the `width` key of `[encode]`, else 80. It must be at least 1 and cannot be
+    /// combined with --scale; --full and --auto, when given, win over it.
     #[arg(
         short,
         long,
@@ -174,7 +214,14 @@ struct EncodeArgs {
         conflicts_with = "scale"
     )]
     width: Option<u32>,
-    /// The art's width as a percentage of the --full width.
+    /// The art's width as a percentage of the --full width, for a width relative to the image
+    /// instead of a fixed number of columns: 50 is half, 100 is the full width, 200 is twice.
+    ///
+    /// The --full width is one column for each cell's worth of image pixels across: 1 pixel in
+    /// ascii and halfblock modes, 2 in quadrant and braille modes. The result is rounded to
+    /// whole columns, at least 1. There is no default for this option: without -s, -w, --full
+    /// or --auto the width is the `width` key of `[encode]`, else 80. It cannot be combined
+    /// with --width.
     #[arg(
         short,
         long,
@@ -182,17 +229,40 @@ struct EncodeArgs {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     scale: Option<u32>,
-    /// One column per cell of image pixels across.
+    /// Makes the art as wide as the image allows: one column for each cell's width of pixels
+    /// across the image, so an image 400 pixels wide gives 400 columns in ascii and halfblock
+    /// modes and 200 in quadrant and braille modes. Pick it to keep all the detail of the
+    /// image; the art can be much wider than your terminal.
+    ///
+    /// Art whose grid would hold more than 33 million pixels (2^25) is refused as too large.
+    /// Off by default; it wins over --auto, --width, --scale and the config file's width.
     #[arg(long)]
     full: bool,
-    /// As wide as the terminal jaci runs in.
+    /// Makes the art as wide as the terminal jaci runs in, so it fills the window or pane. jaci
+    /// measures the terminal its output goes to, else the one its error output goes to, else
+    /// the one its input comes from; if none of them is a terminal, it stops with an error.
+    ///
+    /// Off by default. It wins over --width, --scale and the config file's width, but --full
+    /// wins over it.
     #[arg(long)]
     auto: bool,
-    /// Character width ÷ height [default: [encode].ratio, else 0.5].
+    /// How wide one character is compared with how tall it is, as a number above 0. jaci needs
+    /// it to choose the number of rows: rows = columns × image height ÷ image width × ratio,
+    /// rounded to whole rows, at least 1, so the art keeps the image's proportions.
+    ///
+    /// The default 0.5 means a character half as wide as it is tall. Change it if the art looks
+    /// stretched or squashed in your terminal's font: a larger number makes it taller, a
+    /// smaller one shorter. Default: the `ratio` key of `[encode]`, else 0.5.
     #[arg(long, value_parser = parse_ratio)]
     ratio: Option<f64>,
-    /// The ascii mode characters, darkest first [default: [encode].charset,
-    /// else the ascii style's own].
+    /// The characters ascii mode draws with, written as text from the darkest to the
+    /// brightest: dark parts of the image get characters from the start, bright parts from the
+    /// end, in proportion to the length of the text. Pick it to give the art your own look,
+    /// such as a few bold symbols; a space is blank.
+    ///
+    /// It needs at least one character, and the other modes ignore it. Default: the `charset`
+    /// key of `[encode]`, else the ascii style's own: for plain, bright and tinted ten
+    /// characters, a space and then `.:-=+*#%@`, and for dense 70 characters.
     #[arg(long, value_parser = parse_charset)]
     charset: Option<Charset>,
     #[command(flatten)]
@@ -209,13 +279,13 @@ impl ValueEnum for Mode {
             Self::Ascii => {
                 "One pixel per character: each pixel's brightness picks the character \
                  from a set of characters running from the darkest to the brightest, \
-                 ` .:-=+*#%@` unless you choose another. The default."
+                 ` .:-=+*#%@` unless you choose another."
             }
             Self::Halfblock => {
                 "Each character cell shows two pixels stacked: the character ▀ is \
                  drawn in the colour of the top pixel, over a background in the colour \
-                 of the bottom pixel. Full colour, with twice the detail of ascii \
-                 across the height."
+                 of the bottom pixel. A cell has two colours and twice the vertical \
+                 detail of ascii."
             }
             Self::Quadrant => {
                 "Each character cell shows a block of 2x2 pixels, drawn with block \
@@ -249,7 +319,7 @@ impl ValueEnum for AsciiStyle {
                 "Stretches the contrast of the image between its darkest and brightest \
                  parts, leaving out the darkest and brightest 2 % of the pixels (the \
                  2nd and 98th percentile), and lifts each character in brightness. \
-                 The default."
+                 Each character keeps the colour of its pixel."
             }
             Self::Dense => {
                 "As bright, but picks each character from a set of 70 characters \
