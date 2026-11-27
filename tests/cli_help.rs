@@ -44,8 +44,8 @@ fn piped_help_wraps_at_100_columns() {
     let text = one_line(&help);
     for description in [
         "The art file to write [default: [banner].image, else <config folder>/art.ansi]",
-        "The render mode [default: [encode].mode, else ascii] [possible values: ascii, halfblock, quadrant, braille]",
-        "How ascii mode picks and colours its characters [default: [encode].ascii_style, else bright] [possible values: plain, bright, dense, tinted]",
+        "The render mode [default: [encode].mode, else ascii]",
+        "How ascii mode picks and colours its characters [default: [encode].ascii_style, else bright]",
         "The ascii mode characters, darkest first [default: [encode].charset, else the ascii style's own]",
     ] {
         assert!(text.contains(description), "{description}\n{help}");
@@ -136,4 +136,90 @@ fn terminal_help_is_coloured() {
     assert!(run.status.success(), "{run:?}");
 
     assert!(has_foreground_colour(&run.stdout), "{:?}", run.stdout);
+}
+
+const RENDER_MODES: [&str; 4] = ["ascii", "halfblock", "quadrant", "braille"];
+const ASCII_STYLES: [&str; 4] = ["plain", "bright", "dense", "tinted"];
+
+/// Whether `line` starts a value's entry: indentation and a list dash left
+/// out, it is `name` alone or `name:` and its text.
+fn starts_entry(line: &str, name: &str) -> bool {
+    let text = line.trim().trim_start_matches("- ").trim_start();
+    text == name
+        || text
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// The entry of `name` in `help`: its line and the lines under it up to the
+/// next line a value of `help_values` starts or the next blank line.
+fn entry<'a>(help: &'a str, name: &str, values: &[&str]) -> Vec<&'a str> {
+    let lines: Vec<&str> = help.lines().collect();
+    let starts: Vec<usize> = (0..lines.len())
+        .filter(|&at| starts_entry(lines[at], name))
+        .collect();
+    assert_eq!(starts.len(), 1, "`{name}` must begin one line\n{help}");
+    let from = starts[0];
+    let mut entry = vec![lines[from]];
+    for line in &lines[from + 1..] {
+        if line.trim().is_empty() || values.iter().any(|value| starts_entry(line, value)) {
+            break;
+        }
+        entry.push(line);
+    }
+    entry
+}
+
+/// Asserts that `help` has an entry of at least 3 lines for each of `names`
+/// and returns the entries of all eight values in the order of
+/// `RENDER_MODES` then `ASCII_STYLES`.
+fn entries_of<'a>(help: &'a str, names: &[&str]) -> Vec<Vec<&'a str>> {
+    let all: Vec<&str> = RENDER_MODES.into_iter().chain(ASCII_STYLES).collect();
+    names
+        .iter()
+        .map(|name| {
+            let entry = entry(help, name, &all);
+            assert!(
+                entry.len() >= 3,
+                "`{name}` entry is too short: {entry:?}\n{help}"
+            );
+            entry
+        })
+        .collect()
+}
+
+#[test]
+fn each_render_mode_has_an_entry() {
+    let output = Env::new().jaci(&["encode", "--help"]);
+    assert!(output.status.success());
+    let help = stdout(&output);
+
+    let entries = entries_of(&help, &RENDER_MODES);
+
+    for (name, glyph) in [("halfblock", "▀"), ("quadrant", "▚"), ("braille", "⣿")] {
+        let at = RENDER_MODES.iter().position(|mode| *mode == name).unwrap();
+        assert!(
+            entries[at].iter().any(|line| line.contains(glyph)),
+            "`{name}` entry lacks {glyph}: {:?}",
+            entries[at]
+        );
+    }
+}
+
+#[test]
+fn each_ascii_style_has_an_entry() {
+    let output = Env::new().jaci(&["encode", "--help"]);
+    assert!(output.status.success());
+    let help = stdout(&output);
+
+    entries_of(&help, &ASCII_STYLES);
+}
+
+#[test]
+fn init_shows_the_same_value_entries() {
+    let encode = stdout(&Env::new().jaci(&["encode", "--help"]));
+    let init = stdout(&Env::new().jaci(&["init", "--help"]));
+    let all: Vec<&str> = RENDER_MODES.into_iter().chain(ASCII_STYLES).collect();
+
+    assert_eq!(entries_of(&init, &all), entries_of(&encode, &all));
 }
