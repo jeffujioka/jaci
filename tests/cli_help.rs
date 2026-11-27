@@ -9,6 +9,21 @@ fn longest_line(text: &str) -> usize {
     text.lines().map(|line| line.chars().count()).max().unwrap()
 }
 
+/// Whether `text` holds an SGR escape that sets a foreground colour: 30-37,
+/// 90-97 or the extended 38.
+fn has_foreground_colour(text: &str) -> bool {
+    text.split("\x1b[").skip(1).any(|rest| {
+        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == ';'));
+        end.is_some_and(|end| {
+            rest.as_bytes()[end] == b'm'
+                && rest[..end]
+                    .split(';')
+                    .filter_map(|code| code.parse::<u8>().ok())
+                    .any(|code| matches!(code, 30..=37 | 38 | 90..=97))
+        })
+    })
+}
+
 /// `jaci encode --help` on a terminal `columns` wide with `NO_COLOR` set.
 fn encode_help_in_terminal(columns: u16) -> String {
     let env = Env::new();
@@ -110,4 +125,14 @@ fn root_help_closes_with_the_footer() {
         Some("Run 'jaci COMMAND --help' for more information on a command."),
         "{help}"
     );
+}
+
+#[test]
+fn terminal_help_is_coloured() {
+    let env = Env::new();
+    let command = env.command(&["--help"]);
+    let run = in_terminal_sized(command, 100, 40);
+    assert!(run.status.success(), "{run:?}");
+
+    assert!(has_foreground_colour(&run.stdout), "{:?}", run.stdout);
 }

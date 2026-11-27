@@ -104,7 +104,9 @@ impl Env {
     /// The command `jaci <args>`, run from the crate folder so
     /// `test_fixtures/` resolves, with this env's config and home folders.
     /// `COLUMNS` is removed: clap reads it as the terminal width when stdout
-    /// is no terminal, so a developer's shell would change the help output.
+    /// is no terminal, and `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE` and
+    /// `TERM` are removed because clap reads them to decide on colour, so a
+    /// developer's shell would change the help output.
     #[allow(dead_code)]
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jaci"));
@@ -113,7 +115,11 @@ impl Env {
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env("XDG_CONFIG_HOME", self.xdg_config_home.path())
             .env("HOME", self.home.path())
-            .env_remove("COLUMNS");
+            .env_remove("COLUMNS")
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env_remove("TERM");
         command
     }
 

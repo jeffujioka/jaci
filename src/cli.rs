@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use clap::builder::PossibleValue;
+use clap::builder::styling::{AnsiColor, Effects, Style, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::art_file::{self, Art, ArtFileError};
@@ -39,6 +40,13 @@ const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 /// of the one-line `about` the command list shows.
 const COMMAND_HELP_TEMPLATE: &str =
     "{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}";
+/// The help's colours, Docker's scheme: bold headings, commands and options
+/// in bold cyan, placeholders in green.
+const HELP_STYLES: Styles = Styles::styled()
+    .header(Style::new().effects(Effects::BOLD))
+    .usage(Style::new().effects(Effects::BOLD))
+    .literal(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
+    .placeholder(AnsiColor::Green.on_default());
 
 /// Encode images into 24-bit colour ANSI art and show them as a
 /// shell-startup banner.
@@ -47,6 +55,7 @@ const COMMAND_HELP_TEMPLATE: &str =
     name = "jaci",
     version,
     max_term_width = 120,
+    styles = HELP_STYLES,
     after_help = "Run 'jaci COMMAND --help' for more information on a command."
 )]
 struct Cli {
