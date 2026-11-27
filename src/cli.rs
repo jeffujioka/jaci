@@ -369,7 +369,7 @@ fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
         };
         let image = image_input::read(&image_path)?;
         let settings = if args.interactive {
-            init::ask_settings(&mut input, &mut output)?
+            init::ask_settings(&mut input, &mut output, args.mode, args.ascii_style)?
         } else {
             option_settings
         };
