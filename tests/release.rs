@@ -1023,3 +1023,89 @@ fn strings(yaml: &Yaml) -> Vec<&str> {
         .map(|item| item.as_str().unwrap())
         .collect()
 }
+
+#[test]
+fn crate_package_holds_only_build_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The developer's untracked files would stop a clean `cargo package`.
+    let list = Command::new(env!("CARGO"))
+        .args(["package", "--list", "--allow-dirty"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        list.status.success(),
+        "cargo package --list failed: {}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let files = String::from_utf8(list.stdout).unwrap();
+    let files: Vec<&str> = files.lines().collect();
+    let build_file = |file: &&str| {
+        [
+            "Cargo.toml",
+            "Cargo.lock",
+            "README.md",
+            "LICENSE",
+            // Cargo adds these itself.
+            "Cargo.toml.orig",
+            ".cargo_vcs_info.json",
+        ]
+        .contains(file)
+            || file.starts_with("src/")
+    };
+    let extra: Vec<&&str> = files.iter().filter(|file| !build_file(file)).collect();
+    assert!(extra.is_empty(), "the crate package also holds {extra:#?}");
+    for wanted in ["src/main.rs", "LICENSE"] {
+        assert!(files.contains(&wanted), "the crate package holds {wanted}");
+    }
+
+    let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    for key in ["keywords", "categories", "readme", "homepage"] {
+        assert!(
+            manifest["package"].get(key).is_some(),
+            "Cargo.toml's package has {key}"
+        );
+    }
+
+    for entry in fs::read_dir(root.join(".github/workflows")).unwrap() {
+        let path = entry.unwrap().path();
+        assert!(
+            !fs::read_to_string(&path).unwrap().contains("cargo publish"),
+            "{} runs cargo publish",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn readme_lists_every_install_way() {
+    let readme =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
+    let (_, install) = readme
+        .split_once("\n## Install\n")
+        .expect("an Install section");
+    let install = install.split("\n## ").next().unwrap();
+
+    for wanted in [
+        "brew install jeffujioka/tap/senna",
+        "sudo apt install ./senna_<version>_<arch>.deb",
+        "https://github.com/jeffujioka/senna/releases",
+        "tar -xzf",
+        "cargo install",
+        "xattr -d com.apple.quarantine senna",
+    ] {
+        assert!(
+            install.contains(wanted),
+            "the Install section holds {wanted:?}"
+        );
+    }
+    for target in RELEASE_TARGETS {
+        assert!(
+            install.contains(target),
+            "the Install section names {target}"
+        );
+    }
+}

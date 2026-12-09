@@ -36,6 +36,44 @@ The icons come from a [Nerd Font](https://www.nerdfonts.com/); turn them off wit
 
 ## Install
 
+With [Homebrew](https://brew.sh), on macOS and Linux:
+
+```sh
+brew install jeffujioka/tap/senna
+```
+
+On Debian or Ubuntu (amd64 or arm64), download `senna_<version>_<arch>.deb` from the
+[releases page](https://github.com/jeffujioka/senna/releases), then:
+
+```sh
+sudo apt install ./senna_<version>_<arch>.deb
+```
+
+Each [release](https://github.com/jeffujioka/senna/releases) also ships a
+`senna-<tag>-<target>.tar.gz` archive, with a `.sha256` checksum beside it, for
+`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` and
+`aarch64-unknown-linux-gnu`. Download the one for your machine, then unpack it and move `senna`
+onto your `PATH`:
+
+```sh
+tar -xzf senna-<tag>-<target>.tar.gz
+mv senna ~/.local/bin/
+```
+
+To check the archive first, against its checksum and its build attestation:
+
+```sh
+shasum -a 256 -c senna-<tag>-<target>.tar.gz.sha256
+gh attestation verify senna-<tag>-<target>.tar.gz --repo jeffujioka/senna
+```
+
+On macOS, a tarball downloaded in a browser is quarantined, and macOS refuses to run `senna`
+until you clear the flag:
+
+```sh
+xattr -d com.apple.quarantine senna
+```
+
 From source, with Rust 1.87 or newer:
 
 ```sh
@@ -49,9 +87,6 @@ git clone https://github.com/jeffujioka/senna
 cd senna
 cargo install --path .
 ```
-
-Tagged releases also ship `senna-<tag>-<target>.tar.gz` archives for `aarch64-apple-darwin`,
-`x86_64-apple-darwin` and `x86_64-unknown-linux-gnu`.
 
 ## Quick start
 
