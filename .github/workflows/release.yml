@@ -43,9 +43,13 @@ jobs:
             runner: macos-14
             native: false
             zig: false
-          # Built against glibc 2.17 with zig, so it runs on old distributions.
+          # Built against glibc 2.17 with zig, so they run on old distributions.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
+            native: true
+            zig: true
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
             native: true
             zig: true
     steps:
