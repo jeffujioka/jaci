@@ -9,13 +9,14 @@ use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
 
 /// The targets a tagged release builds (D40).
-const RELEASE_TARGETS: [&str; 3] = [
+const RELEASE_TARGETS: [&str; 4] = [
     "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
 ];
-/// The release target built against an old glibc rather than the runner's.
-const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
+/// The release targets built against an old glibc rather than the runner's.
+const LINUX_TARGETS: [&str; 2] = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
 /// The release's tag, as a workflow run step names it.
 const TAG: &str = "\"$GITHUB_REF_NAME\"";
 
@@ -118,7 +119,7 @@ fn ci_checks_every_push_and_pull_request() {
 }
 
 #[test]
-fn tagged_release_builds_three_targets() {
+fn tagged_release_builds_four_targets() {
     let workflow = workflow("release.yml");
 
     let trigger = &workflow["on"];
@@ -220,7 +221,19 @@ fn tagged_release_builds_three_targets() {
                 .unwrap_or_else(|| panic!("{target}: {what} in {steps:#?}"))
         };
 
-        let built = if target == LINUX_TARGET {
+        if target == "aarch64-unknown-linux-gnu" {
+            assert_eq!(
+                entry["runner"].as_str(),
+                Some("ubuntu-24.04-arm"),
+                "{target}: built natively on an arm runner"
+            );
+            assert_eq!(
+                entry["native"].as_bool(),
+                Some(true),
+                "{target}: the arm runner matches the target, so it is tested"
+            );
+        }
+        let built = if LINUX_TARGETS.contains(&target) {
             // glibc 2.17, the oldest Rust supports, not the runner's own.
             let zig = step(&|step| step.starts_with("mlugg/setup-zig@"), "zig");
             let zig_version = configs[zig]["with"]["version"].as_str().unwrap_or_default();
