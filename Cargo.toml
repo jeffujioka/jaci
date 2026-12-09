@@ -22,3 +22,16 @@ yaml-rust2 = { version = "0.13.2", default-features = false }
 # senna runs at every shell start: a stripped binary is smaller to load.
 [profile.release]
 strip = true
+
+# The .deb of a Linux release: no Debian revision, so it is
+# senna_<version>_<arch>.deb.
+[package.metadata.deb]
+maintainer = "Jeff Fujioka <jefferson.fujioka@gmail.com>"
+revision = ""
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/senna", "usr/bin/", "755"],
+    ["LICENSE", "usr/share/doc/senna/", "644"],
+    ["README.md", "usr/share/doc/senna/", "644"],
+]

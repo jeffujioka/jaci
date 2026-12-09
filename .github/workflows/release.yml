@@ -51,10 +51,12 @@ jobs:
             runner: ubuntu-latest
             native: true
             zig: true
+            deb: amd64
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             native: true
             zig: true
+            deb: arm64
     steps:
       - uses: actions/checkout@v4
         # No token in .git/config for the build's code to read.
@@ -92,6 +94,25 @@ jobs:
         with:
           subject-path: senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
       - run: gh release upload "$GITHUB_REF_NAME" senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256 --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      # A .deb of the checked binary: senna_<version>_<arch>.deb, the version
+      # the tag's, without its v.
+      - if: matrix.zig
+        run: cargo install --locked cargo-deb --version 3.8.0
+      - if: matrix.zig
+        run: echo "DEB=senna_${GITHUB_REF_NAME#v}_${{ matrix.deb }}.deb" >> "$GITHUB_ENV"
+      - if: matrix.zig
+        run: cargo deb --no-build --locked --target ${{ matrix.target }} --output "$DEB"
+      - if: matrix.zig
+        run: shasum -a 256 "$DEB" > "$DEB.sha256"
+      - if: matrix.zig
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: ${{ env.DEB }}
+      - if: matrix.zig
+        run: gh release upload "$GITHUB_REF_NAME" "$DEB" "$DEB.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
