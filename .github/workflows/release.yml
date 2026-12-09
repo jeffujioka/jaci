@@ -6,6 +6,9 @@ on:
 
 permissions:
   contents: write
+  # The build-provenance attestations.
+  id-token: write
+  attestations: write
 
 jobs:
   draft:
@@ -83,7 +86,12 @@ jobs:
           test "$(printf '%s\nGLIBC_2.17\n' "$versions" | sort -V | tail -n 1)" = GLIBC_2.17
       # The licence goes beside the binary in every archive.
       - run: tar -czf senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release senna -C "$GITHUB_WORKSPACE" LICENSE
-      - run: gh release upload "$GITHUB_REF_NAME" senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz --clobber
+      # `<hex>  <archive>`: run beside the archive, so it is named without a path.
+      - run: shasum -a 256 senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz > senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+      - run: gh release upload "$GITHUB_REF_NAME" senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256 --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
