@@ -311,13 +311,85 @@ fn tagged_release_builds_four_targets() {
 }
 
 #[test]
+fn every_archive_has_a_checksum_and_attestation() {
+    let workflow = workflow("release.yml");
+
+    // Attesting needs an OIDC token and leave to write attestations; the
+    // uploads still need the release's contents.
+    let permissions = &workflow["permissions"];
+    for (permission, access) in [
+        ("contents", "write"),
+        ("id-token", "write"),
+        ("attestations", "write"),
+    ] {
+        assert_eq!(
+            permissions[permission].as_str(),
+            Some(access),
+            "the workflow's {permission} permission"
+        );
+    }
+
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        let configs = steps(build, entry);
+        let steps = commands(build, entry);
+        let step = |wanted: &dyn Fn(&str) -> bool, what: &str| {
+            steps
+                .iter()
+                .position(|step| wanted(step))
+                .unwrap_or_else(|| panic!("{target}: {what} in {steps:#?}"))
+        };
+
+        let archive = format!("senna-${{{{ github.ref_name }}}}-{target}.tar.gz");
+        let packaged = step(
+            &|step| step.starts_with(&format!("tar -czf {archive} ")),
+            "the archive",
+        );
+        // `<hex>  <archive>`, the archive named as uploaded, not by a path.
+        let summed = step(
+            &|step| step == format!("shasum -a 256 {archive} > {archive}.sha256"),
+            "the archive's checksum",
+        );
+        let attested = step(
+            &|step| {
+                step.strip_prefix("actions/attest-build-provenance@v")
+                    .is_some_and(|major| {
+                        !major.is_empty() && major.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            },
+            "a build-provenance attestation pinned to a major version",
+        );
+        // `commands` fills in the matrix in `uses` and `run` alone.
+        assert_eq!(
+            configs[attested]["with"]["subject-path"]
+                .as_str()
+                .map(|path| path.replace("${{ matrix.target }}", target)),
+            Some(archive.clone()),
+            "{target}: the archive is attested"
+        );
+        let uploaded = step(
+            &|step| {
+                // `${{ github.ref_name }}` holds spaces, so the names are
+                // matched with the spaces around them, not as words.
+                step.starts_with(&format!("gh release upload {TAG} "))
+                    && step.contains(&format!(" {archive} "))
+                    && step.contains(&format!(" {archive}.sha256 "))
+                    && step.split_whitespace().any(|word| word == "--clobber")
+            },
+            "an upload of the archive beside its checksum",
+        );
+        assert!(
+            packaged < summed && summed < uploaded && packaged < attested,
+            "{target}: the archive is packed before it is summed, attested and uploaded"
+        );
+    }
+}
+
+#[test]
 fn tag_must_match_crate_version() {
     let workflow = workflow("release.yml");
-    let jobs = workflow["jobs"].as_hash().unwrap();
-    let (_, build) = jobs
-        .iter()
-        .find(|(_, job)| !job["strategy"]["matrix"].is_badvalue())
-        .expect("a job with a build matrix");
+    let build = build_job(&workflow);
     let draft = &workflow["jobs"][build["needs"].as_str().expect("the build needs a job")];
     let configs = steps(draft, &Yaml::Null);
     let steps = commands(draft, &Yaml::Null);
@@ -383,6 +455,16 @@ fn workflow(file: &str) -> Yaml {
         .join(file);
     let source = fs::read_to_string(&path).unwrap();
     YamlLoader::load_from_str(&source).unwrap().remove(0)
+}
+
+/// The job of `workflow` with a build matrix.
+fn build_job(workflow: &Yaml) -> &Yaml {
+    workflow["jobs"]
+        .as_hash()
+        .unwrap()
+        .values()
+        .find(|job| !job["strategy"]["matrix"].is_badvalue())
+        .expect("a job with a build matrix")
 }
 
 /// The steps of `job` the matrix `entry` runs, in order, leaving out those
