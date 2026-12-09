@@ -656,6 +656,273 @@ fn formula_names_each_archive_with_its_checksum() {
     assert!(!missing.stderr.is_empty(), "with a message");
 }
 
+#[test]
+fn published_release_updates_the_tap() {
+    let workflow = workflow("release.yml");
+    let (job_name, homebrew) = tap_job(&workflow);
+    let configs = steps(homebrew, &tap_token_set(true));
+    let steps = commands(homebrew, &tap_token_set(true));
+    let step = |wanted: &dyn Fn(&Yaml, &str) -> bool, what: &str| {
+        configs
+            .iter()
+            .zip(&steps)
+            .position(|(config, step)| wanted(config, step))
+            .unwrap_or_else(|| panic!("{what} in {steps:#?}"))
+    };
+    let checkout_of = |config: &Yaml, step: &str, repository: Option<&str>| {
+        step.starts_with("actions/checkout@") && config["with"]["repository"].as_str() == repository
+    };
+
+    // The release's archive checksums alone, not the .deb's.
+    let senna = step(
+        &|config, step| checkout_of(config, step, None),
+        "a checkout of senna for the formula script",
+    );
+    let downloaded = step(
+        &|_, step| {
+            step == format!(
+                "gh release download {TAG} --pattern '*.tar.gz.sha256' --dir \"$RUNNER_TEMP/sums\""
+            )
+        },
+        "a download of the archives' checksums",
+    );
+    let tap = step(
+        &|config, step| checkout_of(config, step, Some("jeffujioka/homebrew-tap")),
+        "a checkout of the tap",
+    );
+    assert_eq!(
+        configs[tap]["with"]["path"].as_str(),
+        Some("homebrew-tap"),
+        "the tap beside senna"
+    );
+    assert_eq!(
+        configs[tap]["with"]["token"].as_str(),
+        Some("${{ secrets.HOMEBREW_TAP_TOKEN }}"),
+        "the tap checked out with its token"
+    );
+    let committed = step(
+        &|_, step| step.contains("scripts/homebrew-formula.sh \"$GITHUB_REF_NAME\" "),
+        "the formula committed to the tap",
+    );
+    let pushed = step(
+        &|config, _| config["env"]["TAP_TOKEN"].as_str().is_some(),
+        "the push to the tap",
+    );
+    assert_eq!(
+        steps[pushed],
+        "git -C homebrew-tap push \
+         \"https://x-access-token:$TAP_TOKEN@github.com/jeffujioka/homebrew-tap.git\" HEAD"
+    );
+    assert!(
+        senna < committed && downloaded < committed && tap < committed && committed < pushed,
+        "the formula is rendered into the tap from the checksums, then pushed"
+    );
+
+    // Only the tap's checkout and push get the token: elsewhere it is read
+    // alone as whether it is set.
+    for (name, job) in workflow["jobs"].as_hash().unwrap() {
+        for (index, config) in job["steps"].as_vec().unwrap().iter().enumerate() {
+            let holds_token = ["env", "with"].iter().any(|key| {
+                config[*key]
+                    .as_hash()
+                    .into_iter()
+                    .flatten()
+                    .any(|(_, value)| {
+                        value.as_str().is_some_and(|value| {
+                            value.contains("secrets.HOMEBREW_TAP_TOKEN")
+                                && value != "${{ secrets.HOMEBREW_TAP_TOKEN != '' }}"
+                        })
+                    })
+            });
+            let pushes = name.as_str() == Some(job_name)
+                && [tap, pushed]
+                    .iter()
+                    .any(|at| std::ptr::eq(configs[*at], config));
+            assert_eq!(holds_token, pushes, "{name:?} step {index}: {config:?}");
+            assert!(
+                config["run"]
+                    .as_str()
+                    .is_none_or(|run| !run.contains("secrets.")),
+                "{name:?} step {index}: no secret in a script"
+            );
+        }
+    }
+
+    // The commit step, run in a workspace of senna's script, the checksums
+    // and a checked-out tap.
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::os::unix::fs::symlink(manifest_dir.join("scripts"), root.join("scripts")).unwrap();
+    let sums = root.join("sums");
+    fs::create_dir(&sums).unwrap();
+    for target in RELEASE_TARGETS {
+        let archive = format!("senna-v1.2.3-{target}.tar.gz");
+        fs::write(
+            sums.join(format!("{archive}.sha256")),
+            format!("{}  {archive}\n", "a".repeat(64)),
+        )
+        .unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q", "homebrew-tap"]);
+    git(&[
+        "-C",
+        "homebrew-tap",
+        "-c",
+        "user.name=tap",
+        "-c",
+        "user.email=tap@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "tap",
+    ]);
+    let commit = || {
+        let output = Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &steps[committed]])
+            .current_dir(root)
+            .env("GITHUB_REF_NAME", "v1.2.3")
+            .env("RUNNER_TEMP", root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "the commit step failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    commit();
+    let formula = Command::new(manifest_dir.join("scripts/homebrew-formula.sh"))
+        .arg("v1.2.3")
+        .arg(&sums)
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(
+        fs::read(root.join("homebrew-tap/Formula/senna.rb")).unwrap(),
+        formula,
+        "the rendered formula as Formula/senna.rb"
+    );
+    let log = || git(&["-C", "homebrew-tap", "log", "--format=%an <%ae> %s"]);
+    assert_eq!(
+        log(),
+        "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> \
+         senna 1.2.3\ntap <tap@example.com> tap\n",
+        "one commit of the formula by the actions bot"
+    );
+    assert_eq!(
+        git(&["-C", "homebrew-tap", "status", "--porcelain"]),
+        "",
+        "nothing left uncommitted"
+    );
+    // A re-run finds the formula unchanged and commits nothing.
+    let before = log();
+    commit();
+    assert_eq!(log(), before, "no commit of an unchanged formula");
+}
+
+#[test]
+fn unset_tap_token_skips_the_tap_update() {
+    let workflow = workflow("release.yml");
+    let (_, homebrew) = tap_job(&workflow);
+    assert!(
+        homebrew["if"].is_badvalue() && homebrew["continue-on-error"].is_badvalue(),
+        "the job runs, and passes, whatever the secret"
+    );
+
+    // The first step reads whether the token is set; every other step runs
+    // on that alone.
+    let all = homebrew["steps"].as_vec().unwrap();
+    let check = &all[0];
+    assert_eq!(check["id"].as_str(), Some("tap"));
+    assert!(check["if"].is_badvalue(), "the check always runs");
+    assert_eq!(
+        check["env"]["TOKEN_SET"].as_str(),
+        Some("${{ secrets.HOMEBREW_TAP_TOKEN != '' }}")
+    );
+    for (index, step) in all.iter().enumerate().skip(1) {
+        assert_eq!(
+            step["if"].as_str(),
+            Some("steps.tap.outputs.set == 'true'"),
+            "step {index} runs only with the token set"
+        );
+    }
+    let unset = steps(homebrew, &tap_token_set(false));
+    assert_eq!(unset.len(), 1, "the check alone runs with the token unset");
+
+    let run_check = |token_set: &str| {
+        let scratch = TempDir::new().unwrap();
+        let outputs = scratch.path().join("outputs");
+        let output = Command::new("bash")
+            .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
+            .env("TOKEN_SET", token_set)
+            .env("GITHUB_OUTPUT", &outputs)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "the check passes on {token_set}");
+        (
+            fs::read_to_string(&outputs).unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (outputs, stdout) = run_check("false");
+    assert_eq!(outputs, "set=false\n");
+    assert!(
+        stdout.starts_with("::notice::") && stdout.contains("HOMEBREW_TAP_TOKEN"),
+        "a notice of the skipped update: {stdout:?}"
+    );
+    let (outputs, stdout) = run_check("true");
+    assert_eq!(outputs, "set=true\n");
+    assert_eq!(stdout, "", "no notice with the token set");
+}
+
+/// The job of `workflow` that needs the one publishing the release, and its
+/// name.
+fn tap_job(workflow: &Yaml) -> (&str, &Yaml) {
+    let jobs = workflow["jobs"].as_hash().unwrap();
+    let (publish, _) = jobs
+        .iter()
+        .find(|(_, job)| {
+            job["strategy"].is_badvalue()
+                && commands(job, &Yaml::Null)
+                    .contains(&format!("gh release edit {TAG} --draft=false"))
+        })
+        .expect("a job that publishes the release");
+    let (name, job) = jobs
+        .iter()
+        .find(|(_, job)| job["needs"] == *publish)
+        .expect("a job after the publish");
+    (name.as_str().unwrap(), job)
+}
+
+/// The step conditions' values with `HOMEBREW_TAP_TOKEN` set or unset.
+fn tap_token_set(set: bool) -> Yaml {
+    let mut values = yaml_rust2::yaml::Hash::new();
+    values.insert(
+        Yaml::from_str("steps.tap.outputs.set"),
+        Yaml::String(set.to_string()),
+    );
+    Yaml::Hash(values)
+}
+
 /// The workflow `.github/workflows/<file>`, parsed.
 fn workflow(file: &str) -> Yaml {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -675,8 +942,9 @@ fn build_job(workflow: &Yaml) -> &Yaml {
         .expect("a job with a build matrix")
 }
 
-/// The steps of `job` the matrix `entry` runs, in order, leaving out those
-/// whose `if` the entry fails.
+/// The steps of `job` that run with the values `entry` holds, in order,
+/// leaving out those whose `if` fails: a matrix entry for `matrix.<key>`
+/// flags, the value of `<name>` for `<name> == '<value>'`.
 fn steps<'a>(job: &'a Yaml, entry: &Yaml) -> Vec<&'a Yaml> {
     job["steps"]
         .as_vec()
@@ -684,9 +952,12 @@ fn steps<'a>(job: &'a Yaml, entry: &Yaml) -> Vec<&'a Yaml> {
         .iter()
         .filter(|step| match step["if"].as_str() {
             None => true,
-            Some(condition) => match condition.strip_prefix('!') {
-                Some(key) => !matrix_flag(entry, key),
-                None => matrix_flag(entry, condition),
+            Some(condition) => match condition.split_once(" == ") {
+                Some((name, value)) => entry[name].as_str() == Some(value.trim_matches('\'')),
+                None => match condition.strip_prefix('!') {
+                    Some(key) => !matrix_flag(entry, key),
+                    None => matrix_flag(entry, condition),
+                },
             },
         })
         .collect()

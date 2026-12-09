@@ -125,3 +125,58 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+
+  # The formula of the public release, pushed to the Homebrew tap. Without
+  # HOMEBREW_TAP_TOKEN the update is skipped, and the run still passes.
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # `if` cannot read secrets, so this step tells the rest whether it is set.
+      - id: tap
+        name: Check HOMEBREW_TAP_TOKEN is set
+        env:
+          TOKEN_SET: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        run: |
+          echo "set=$TOKEN_SET" >> "$GITHUB_OUTPUT"
+          if [ "$TOKEN_SET" != true ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set, so the Homebrew tap is not updated"
+          fi
+      - if: steps.tap.outputs.set == 'true'
+        uses: actions/checkout@v4
+        # No token in .git/config; the formula script alone runs from it.
+        with:
+          persist-credentials: false
+      # The archives' checksums, not the .deb's.
+      - if: steps.tap.outputs.set == 'true'
+        run: gh release download "$GITHUB_REF_NAME" --pattern '*.tar.gz.sha256' --dir "$RUNNER_TEMP/sums"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - if: steps.tap.outputs.set == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: jeffujioka/homebrew-tap
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
+      # A re-run finds the formula unchanged and commits nothing.
+      - if: steps.tap.outputs.set == 'true'
+        name: Commit the formula to the tap
+        run: |
+          mkdir -p homebrew-tap/Formula
+          scripts/homebrew-formula.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/sums" > homebrew-tap/Formula/senna.rb
+          cd homebrew-tap
+          git add Formula/senna.rb
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "senna ${GITHUB_REF_NAME#v}"
+      # The token is in this step's env alone, not in the tap's .git/config.
+      - if: steps.tap.outputs.set == 'true'
+        name: Push the formula to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: git -C homebrew-tap push "https://x-access-token:$TAP_TOKEN@github.com/jeffujioka/homebrew-tap.git" HEAD
