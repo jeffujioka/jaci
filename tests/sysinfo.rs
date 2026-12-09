@@ -1,5 +1,5 @@
-use jaci::named::Named;
-use jaci::sysinfo::{self, DynamicVariable, StaticVariable};
+use senna::named::Named;
+use senna::sysinfo::{self, DynamicVariable, StaticVariable};
 
 #[test]
 fn static_variables_have_values() {

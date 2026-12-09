@@ -1,4 +1,4 @@
-//! `jaci init`, run as the built binary with piped stdio and its config
+//! `senna init`, run as the built binary with piped stdio and its config
 //! folder and home folder in temporary folders.
 
 mod common;
@@ -9,12 +9,12 @@ use std::os::unix::fs::symlink;
 use common::{
     Env, HELP_LINE, content_block, one_line, read_art, read_cache, read_png, stderr, stdout,
 };
-use jaci::cache;
-use jaci::config::{Banner, Block, Config, Encode, Text, Valign};
-use jaci::init::{self, Settings};
-use jaci::named::Named;
-use jaci::render::{AsciiStyle, Mode};
-use jaci::sysinfo::StaticVariable::{self, Cpu, Gpu, Hostname, Os, User};
+use senna::cache;
+use senna::config::{Banner, Block, Config, Encode, Text, Valign};
+use senna::init::{self, Settings};
+use senna::named::Named;
+use senna::render::{AsciiStyle, Mode};
+use senna::sysinfo::StaticVariable::{self, Cpu, Gpu, Hostname, Os, User};
 
 const IMAGE: &str = "test_fixtures/4x4.png";
 /// The keys the full config writes, each with a comment line above it.
@@ -36,7 +36,7 @@ const COMMENTED_KEYS: [&str; 16] = [
     "content",
     "style",
 ];
-const NO_IMAGE: &str = "Which image should jaci use? Run 'jaci init <image>' to get started.";
+const NO_IMAGE: &str = "Which image should senna use? Run 'senna init <image>' to get started.";
 
 impl Env {
     fn config_text(&self) -> String {
@@ -44,7 +44,7 @@ impl Env {
     }
 }
 
-/// The settings of `jaci init` without `-i` but for `mode`, `style` and
+/// The settings of `senna init` without `-i` but for `mode`, `style` and
 /// `width`.
 fn settings(mode: Mode, style: AsciiStyle, width: u32) -> Settings {
     Settings {
@@ -108,7 +108,7 @@ fn assert_full_config(env: &Env, settings: &Settings) {
 fn init_sets_everything_up() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", IMAGE]);
+    let output = env.senna(&["init", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
@@ -146,7 +146,7 @@ fn init_sets_everything_up() {
 fn init_writes_size_limits() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", IMAGE]);
+    let output = env.senna(&["init", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = env.config_text();
@@ -175,7 +175,7 @@ fn init_writes_size_limits() {
 fn minimal_init_writes_lean_config() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--minimal", IMAGE]);
+    let output = env.senna(&["init", "--minimal", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = env.config_text();
@@ -211,7 +211,7 @@ fn minimal_init_writes_lean_config() {
 fn init_keeps_saved_image() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--minimal", IMAGE]);
+    let output = env.senna(&["init", "--minimal", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = read_png(&env.config_folder().join("image.png"));
@@ -222,7 +222,7 @@ fn init_keeps_saved_image() {
 fn init_without_image_asks_for_one() {
     let env = Env::new();
 
-    let output = env.jaci(&["init"]);
+    let output = env.senna(&["init"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stderr(&output), format!("{NO_IMAGE}\n{HELP_LINE}\n"));
@@ -233,7 +233,7 @@ fn init_without_image_asks_for_one() {
 fn declined_overwrite_keeps_config() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci_with_input(&["init", IMAGE], "n\n");
+    let output = env.senna_with_input(&["init", IMAGE], "n\n");
 
     let path = env.config_path().display().to_string();
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -243,7 +243,7 @@ fn declined_overwrite_keeps_config() {
     );
     assert_eq!(
         stderr(&output),
-        format!("jaci: init cancelled; {path} left unchanged\n{HELP_LINE}\n")
+        format!("senna: init cancelled; {path} left unchanged\n{HELP_LINE}\n")
     );
     assert_eq!(env.config_text(), "# mine\n");
     assert!(!env.art_path().exists());
@@ -254,7 +254,7 @@ fn declined_overwrite_keeps_config() {
 fn accepted_overwrite_replaces_config() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci_with_input(&["init", IMAGE], "y\n");
+    let output = env.senna_with_input(&["init", IMAGE], "y\n");
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_full_config(&env, &Settings::default());
@@ -270,7 +270,7 @@ fn accepted_overwrite_writes_through_a_symlinked_config() {
     fs::create_dir_all(env.config_folder()).unwrap();
     symlink(&target, env.config_path()).unwrap();
 
-    let output = env.jaci_with_input(&["init", IMAGE], "y\n");
+    let output = env.senna_with_input(&["init", IMAGE], "y\n");
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let link = fs::symlink_metadata(env.config_path()).unwrap();
@@ -285,7 +285,7 @@ fn dangling_symlinked_config_asks_to_overwrite() {
     fs::create_dir_all(env.config_folder()).unwrap();
     symlink(env.home().join("dotfiles/config.toml"), env.config_path()).unwrap();
 
-    let output = env.jaci_with_input(&["init", IMAGE], "n\n");
+    let output = env.senna_with_input(&["init", IMAGE], "n\n");
 
     let path = env.config_path().display().to_string();
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -300,7 +300,7 @@ fn dangling_symlinked_config_asks_to_overwrite() {
 fn interactive_init_asks_for_image() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(&["init", "-i"], &format!("{IMAGE}\n{}", "\n".repeat(10)));
+    let output = env.senna_with_input(&["init", "-i"], &format!("{IMAGE}\n{}", "\n".repeat(10)));
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
@@ -328,7 +328,7 @@ fn image_answer_expands_home() {
     let env = Env::new();
     fs::copy(IMAGE, env.home().join("logo.png")).unwrap();
 
-    let output = env.jaci_with_input(&["init", "-i"], &format!("~/logo.png\n{}", "\n".repeat(10)));
+    let output = env.senna_with_input(&["init", "-i"], &format!("~/logo.png\n{}", "\n".repeat(10)));
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read_art(&env.art_path()).columns(), 80);
@@ -338,7 +338,7 @@ fn image_answer_expands_home() {
 fn given_image_skips_image_prompt() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", IMAGE],
         &format!("braille\n40\n\nn\n{}", "\n".repeat(5)),
     );
@@ -364,7 +364,7 @@ fn given_image_skips_image_prompt() {
 fn interactive_init_asks_the_style_for_ascii() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", IMAGE],
         &format!("ascii\ntinted\n40\n{}", "\n".repeat(7)),
     );
@@ -392,12 +392,12 @@ fn interactive_init_asks_the_style_for_ascii() {
 fn invalid_style_stops_init() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(&["init", "-i", IMAGE], "ascii\nneon\n");
+    let output = env.senna_with_input(&["init", "-i", IMAGE], "ascii\nneon\n");
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: 'neon' is not a valid ascii style\n{HELP_LINE}\n")
+        format!("senna: 'neon' is not a valid ascii style\n{HELP_LINE}\n")
     );
     assert!(!env.config_folder().exists());
 }
@@ -406,12 +406,12 @@ fn invalid_style_stops_init() {
 fn invalid_answer_stops_init() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(&["init", "-i", IMAGE], "sepia\n");
+    let output = env.senna_with_input(&["init", "-i", IMAGE], "sepia\n");
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: 'sepia' is not a valid render mode\n{HELP_LINE}\n")
+        format!("senna: 'sepia' is not a valid render mode\n{HELP_LINE}\n")
     );
     assert!(!env.config_folder().exists());
 }
@@ -420,12 +420,12 @@ fn invalid_answer_stops_init() {
 fn missing_image_stops_init_before_the_questions() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(&["init", "-i", "missing.png"], &"\n".repeat(10));
+    let output = env.senna_with_input(&["init", "-i", "missing.png"], &"\n".repeat(10));
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: image not found: missing.png\n{HELP_LINE}\n")
+        format!("senna: image not found: missing.png\n{HELP_LINE}\n")
     );
     let stdout = stdout(&output);
     assert!(!stdout.contains("Render mode"), "{stdout}");
@@ -436,7 +436,7 @@ fn missing_image_stops_init_before_the_questions() {
 fn too_large_width_writes_nothing() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", IMAGE],
         &format!("halfblock\n20000\n{}", "\n".repeat(7)),
     );
@@ -444,14 +444,14 @@ fn too_large_width_writes_nothing() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
         stderr(&output),
-        format!("jaci: art of 20000×10000 cells is too large\n{HELP_LINE}\n")
+        format!("senna: art of 20000×10000 cells is too large\n{HELP_LINE}\n")
     );
     assert!(!env.config_folder().exists());
 }
 
 #[test]
 fn help_tells_of_the_saved_image() {
-    let output = Env::new().jaci(&["init", "--help"]);
+    let output = Env::new().senna(&["init", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let help = one_line(&stdout(&output));
@@ -460,7 +460,7 @@ fn help_tells_of_the_saved_image() {
 
 #[test]
 fn help_lists_the_init_options() {
-    let output = Env::new().jaci(&["init", "--help"]);
+    let output = Env::new().senna(&["init", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let help = one_line(&stdout(&output));
@@ -474,7 +474,7 @@ fn help_lists_the_init_options() {
 fn init_mode_option_with_minimal_is_refused() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--minimal", "-m", "braille", IMAGE]);
+    let output = env.senna(&["init", "--minimal", "-m", "braille", IMAGE]);
 
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("--minimal"), "{}", stderr(&output));
@@ -485,20 +485,20 @@ fn init_mode_option_with_minimal_is_refused() {
 fn init_style_option_with_minimal_is_refused() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--minimal", "--ascii-style", "dense", IMAGE]);
+    let output = env.senna(&["init", "--minimal", "--ascii-style", "dense", IMAGE]);
 
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("--minimal"), "{}", stderr(&output));
     assert!(!env.config_folder().exists());
 }
 
-const MISMATCH_HEAD: &str = "jaci: --ascii-style needs the ascii render mode, but the mode is";
+const MISMATCH_HEAD: &str = "senna: --ascii-style needs the ascii render mode, but the mode is";
 
 #[test]
 fn init_mode_option_writes_that_mode() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "-m", "braille", IMAGE]);
+    let output = env.senna(&["init", "-m", "braille", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
@@ -511,7 +511,7 @@ fn init_mode_option_writes_that_mode() {
 fn init_style_option_writes_that_style() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--ascii-style", "tinted", IMAGE]);
+    let output = env.senna(&["init", "--ascii-style", "tinted", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
@@ -524,7 +524,7 @@ fn init_style_option_writes_that_style() {
 fn init_ascii_mode_and_style_go_ahead_silently() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--mode", "ascii", "--ascii-style", "dense", IMAGE]);
+    let output = env.senna(&["init", "--mode", "ascii", "--ascii-style", "dense", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
@@ -536,7 +536,7 @@ fn init_ascii_mode_and_style_go_ahead_silently() {
 fn init_style_with_another_mode_stops_init() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "-m", "braille", "--ascii-style", "dense", IMAGE]);
+    let output = env.senna(&["init", "-m", "braille", "--ascii-style", "dense", IMAGE]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
@@ -550,7 +550,7 @@ fn init_style_with_another_mode_stops_init() {
 fn init_mismatch_found_before_overwrite_question() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-m", "halfblock", "--ascii-style", "dense", IMAGE],
         "y\n",
     );
@@ -569,7 +569,7 @@ fn init_mismatch_found_before_overwrite_question() {
 fn interactive_mode_option_answers_mode_and_style_questions() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "-m", "braille", IMAGE],
         &format!("40\n{}", "\n".repeat(7)),
     );
@@ -587,7 +587,7 @@ fn interactive_mode_option_answers_mode_and_style_questions() {
 fn interactive_ascii_mode_option_still_asks_style() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "-m", "ascii", IMAGE],
         &format!("tinted\n40\n{}", "\n".repeat(7)),
     );
@@ -608,7 +608,7 @@ fn interactive_ascii_mode_option_still_asks_style() {
 fn interactive_style_option_answers_style_question() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "--ascii-style", "dense", IMAGE],
         &format!("ascii\n40\n{}", "\n".repeat(7)),
     );
@@ -629,7 +629,7 @@ fn interactive_style_option_answers_style_question() {
 fn interactive_both_options_leave_width_and_rows() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "-m", "ascii", "--ascii-style", "plain", IMAGE],
         &format!("40\n\nn\n{}", "\n".repeat(5)),
     );
@@ -648,7 +648,7 @@ fn interactive_both_options_leave_width_and_rows() {
 fn interactive_style_with_mismatching_answer_stops_init() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "--ascii-style", "dense", IMAGE],
         "braille\n",
     );
@@ -669,7 +669,7 @@ fn interactive_style_with_mismatching_answer_stops_init() {
 fn force_replaces_config_without_asking() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci(&["init", "-f", IMAGE]);
+    let output = env.senna(&["init", "-f", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
@@ -683,7 +683,7 @@ fn force_replaces_config_without_asking() {
 fn force_with_no_config_changes_nothing() {
     let env = Env::new();
 
-    let output = env.jaci(&["init", "--force", IMAGE]);
+    let output = env.senna(&["init", "--force", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
@@ -701,7 +701,7 @@ fn force_writes_through_a_symlinked_config() {
     fs::create_dir_all(env.config_folder()).unwrap();
     symlink(&target, env.config_path()).unwrap();
 
-    let output = env.jaci(&["init", "-f", IMAGE]);
+    let output = env.senna(&["init", "-f", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let link = fs::symlink_metadata(env.config_path()).unwrap();
@@ -714,7 +714,7 @@ fn force_writes_through_a_symlinked_config() {
 fn force_works_with_minimal() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci(&["init", "--minimal", "-f", IMAGE]);
+    let output = env.senna(&["init", "--minimal", "-f", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
@@ -733,7 +733,7 @@ fn force_works_with_minimal() {
 fn force_works_with_interactive_init() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", "-f", IMAGE],
         &format!("braille\n40\n\nn\n{}", "\n".repeat(5)),
     );
@@ -751,12 +751,12 @@ fn force_works_with_interactive_init() {
 fn force_keeps_the_other_checks() {
     let env = Env::with_config("# mine\n");
 
-    let output = env.jaci(&["init", "-f", "missing.png"]);
+    let output = env.senna(&["init", "-f", "missing.png"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: image not found: missing.png\n{HELP_LINE}\n")
+        format!("senna: image not found: missing.png\n{HELP_LINE}\n")
     );
     assert_eq!(env.config_text(), "# mine\n");
     assert!(!env.art_path().exists());

@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make ascii jaci's default render mode with four selectable styles (`plain`, `bright`, `dense`, `tinted`), and add an opt-in `quadrant` mode that doubles halfblock's horizontal detail at the same art size.
+**Goal:** Make ascii senna's default render mode with four selectable styles (`plain`, `bright`, `dense`, `tinted`), and add an opt-in `quadrant` mode that doubles halfblock's horizontal detail at the same art size.
 
-**Architecture:** `src/render.rs` keeps the `Mode` type, halfblock, braille and the shared cell helpers; the ascii styles move with `Charset` into `src/render/ascii.rs`, and the quadrant renderer goes into `src/render/quadrant.rs`. `size::fit` sharpens a resampled, fully opaque image in quadrant mode. The config gains `encode.ascii_style` and makes `encode.charset` optional, the command line gains `--ascii-style`, and `jaci init` writes and asks for the style.
+**Architecture:** `src/render.rs` keeps the `Mode` type, halfblock, braille and the shared cell helpers; the ascii styles move with `Charset` into `src/render/ascii.rs`, and the quadrant renderer goes into `src/render/quadrant.rs`. `size::fit` sharpens a resampled, fully opaque image in quadrant mode. The config gains `encode.ascii_style` and makes `encode.charset` optional, the command line gains `--ascii-style`, and `senna init` writes and asks for the style.
 
 **Tech Stack:** Rust 1.87 (edition 2024), `image` 0.25, `clap` 4 derive, `toml` 1.x; Python 3 standard library for the golden-file generator only.
 
@@ -19,8 +19,8 @@
 - Art width, height and proportions do not change for any existing mode.
 - Mode order everywhere: `ascii, halfblock, quadrant, braille`. Style order: `plain, bright, dense, tinted`.
 - Names come from the `Named` trait (`src/named.rs`): no mode or style name is written a second time in production code.
-- Errors keep the crate's convention: a hand-written enum whose `Display` is the full `jaci: …` message.
-- Work on a branch `feat/ascii-styles` made from `feat/jaci`. Never push.
+- Errors keep the crate's convention: a hand-written enum whose `Display` is the full `senna: …` message.
+- Work on a branch `feat/ascii-styles` made from `feat/senna`. Never push.
 - Gate before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`. Every commit passes it.
 - Commits: Conventional Commits, title at most 72 characters, a one- or two-bullet body.
 
@@ -45,7 +45,7 @@
 
 **Interfaces:**
 - Consumes: `render_cells`, `opaque`, `push_cell`, `Rgb` in `src/render.rs` (private items of the parent module, reachable from `render::ascii` as `super::…`); `ansi::push_foreground`, `ansi::push_background`, `ansi::RESET`; `named::Named`.
-- Produces, all re-exported from `jaci::render`:
+- Produces, all re-exported from `senna::render`:
   - `pub enum AsciiStyle { Plain, Bright, Dense, Tinted }`, deriving `Debug, Clone, Copy, PartialEq, Eq, Default` with `#[default]` on `Bright`; `impl Named` with `ALL` in that order and the names `plain`, `bright`, `dense`, `tinted`.
   - `impl AsciiStyle { pub fn charset(self) -> Charset }`: the style's own characters.
   - `pub fn ascii(image: &RgbaImage, style: AsciiStyle, charset: &Charset) -> Vec<String>`.
@@ -54,7 +54,7 @@
 - [ ] **Step 1: Create the branch and commit the design and this plan on it**
 
 ```bash
-git switch -c feat/ascii-styles feat/jaci
+git switch -c feat/ascii-styles feat/senna
 git add docs/superpowers/specs/2026-11-26-ascii-styles-and-quadrant-design.md docs/superpowers/plans/2026-11-26-ascii-styles-and-quadrant.md
 git commit -m "docs: add the ascii styles and quadrant design and plan" -m "- Record the design Jeff chose and the plan that builds it"
 ```
@@ -63,12 +63,12 @@ Stage only those two files: `docs/superpowers/plans/2026-04-22-boto-implementati
 
 - [ ] **Step 2: Add the golden generator and run it**
 
-Create `test_fixtures/make_goldens.py` with exactly this content. It is the spec's maths computed from the fixture's pixel table, with no jaci code involved, so the golden files cannot inherit a renderer bug.
+Create `test_fixtures/make_goldens.py` with exactly this content. It is the spec's maths computed from the fixture's pixel table, with no senna code involved, so the golden files cannot inherit a renderer bug.
 
 ```python
 #!/usr/bin/env python3
 """Computes the golden art files of the ascii styles and of the quadrant mode
-for test_fixtures/4x4.png from its pixel table, independently of jaci's
+for test_fixtures/4x4.png from its pixel table, independently of senna's
 renderer. Run from the repository root: python3 test_fixtures/make_goldens.py
 """
 import math
@@ -188,7 +188,7 @@ Expected: four new files, `4x4-ascii-bright.ansi`, `4x4-ascii-dense.ansi`, `4x4-
 
 - [ ] **Step 3: Write the failing tests**
 
-In `tests/render.rs`: import `AsciiStyle` and `jaci::named::Named`; give every existing `render::ascii(…)` call the argument `AsciiStyle::Plain` (their expected values do not change); add:
+In `tests/render.rs`: import `AsciiStyle` and `senna::named::Named`; give every existing `render::ascii(…)` call the argument `AsciiStyle::Plain` (their expected values do not change); add:
 
 ```rust
 /// One opaque pixel per colour, in a row.
@@ -325,7 +325,7 @@ fn ascii_style_goldens() {
 - [ ] **Step 4: Run the tests to see them fail**
 
 Run: `cargo test --test render`
-Expected: FAIL to compile: `AsciiStyle` is not found in `jaci::render`.
+Expected: FAIL to compile: `AsciiStyle` is not found in `senna::render`.
 
 - [ ] **Step 5: Implement the styles in `src/render/ascii.rs`**
 
@@ -379,7 +379,7 @@ git commit -m "feat(render): add the bright, dense and tinted ascii styles" -m "
 - Consumes: `render_cells`, `opaque`, `push_cell`, `Rgb` from `src/render.rs`; `ansi::push_foreground`, `ansi::push_background`, `ansi::RESET`; `test_fixtures/4x4-quadrant.ansi` from Task 1.
 - Produces:
   - `Mode::Quadrant`, with `cell_size()` `(2, 2)` and the name `quadrant`; `Mode::ALL` is `[Ascii, Halfblock, Quadrant, Braille]`.
-  - `pub fn quadrant(image: &RgbaImage) -> Vec<String>`, re-exported as `jaci::render::quadrant`.
+  - `pub fn quadrant(image: &RgbaImage) -> Vec<String>`, re-exported as `senna::render::quadrant`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -456,7 +456,7 @@ In `src/render.rs`'s unit tests change `every_mode_has_its_name` to expect `"asc
 - [ ] **Step 2: Run the tests to see them fail**
 
 Run: `cargo test --test render --lib`
-Expected: FAIL to compile: no `quadrant` in `jaci::render`, no `Mode::Quadrant`.
+Expected: FAIL to compile: no `quadrant` in `senna::render`, no `Mode::Quadrant`.
 
 - [ ] **Step 3: Implement `quadrant` in `src/render/quadrant.rs` and the mode**
 
@@ -601,7 +601,7 @@ git commit -m "feat(size): sharpen resampled opaque images in quadrant mode" -m 
 - Produces:
   - `config::Encode { pub mode: Mode, pub width: u32, pub ratio: f64, pub ascii_style: AsciiStyle, pub charset: Option<Charset> }`; `Encode::default()` is `Mode::Ascii`, 80, 0.5, `AsciiStyle::Bright`, `None`.
   - Config key `encode.ascii_style`; a bad value's problem is `encode.ascii_style must be one of plain, bright, dense, tinted`.
-  - `jaci encode --ascii-style <STYLE>`.
+  - `senna encode --ascii-style <STYLE>`.
   - `fn write_art(fit: &Fit<'_>, mode: Mode, style: AsciiStyle, charset: Option<&Charset>, path: &Path) -> Result<(), CliError>` in `src/cli.rs`: the one place that falls back to `style.charset()` when no charset is given.
 
 - [ ] **Step 1: Write the failing tests**
@@ -619,7 +619,7 @@ fn bad_ascii_style_names_key() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: encode.ascii_style must be one of plain, bright, dense, tinted",
+            "senna: config {}: line 2: encode.ascii_style must be one of plain, bright, dense, tinted",
             path.display()
         )
     );
@@ -640,7 +640,7 @@ fn default_is_bright_ascii() {
     let env = Env::new();
 
     // 4 columns at ratio 1 is the fixture's own 4×4 pixels, unresampled.
-    let output = env.jaci(&["encode", "--ratio", "1", "-w", "4", IMAGE]);
+    let output = env.senna(&["encode", "--ratio", "1", "-w", "4", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), golden("4x4-ascii-bright.ansi"));
@@ -654,7 +654,7 @@ fn ascii_style_from_config_then_option() {
         (&[][..], "4x4-ascii-tinted.ansi"),
         (&["--ascii-style", "dense"][..], "4x4-ascii-dense.ansi"),
     ] {
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(read(&env.art_path()), golden(name));
@@ -669,7 +669,7 @@ fn charset_beats_the_dense_style() {
     ] {
         let env = Env::with_config(config);
 
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let glyphs = visible(&read(&env.art_path()));
@@ -683,7 +683,7 @@ fn ascii_style_is_ignored_outside_ascii() {
     let env = Env::new();
 
     // 4 columns at ratio 0.5 is 4×2 halfblock cells: the fixture unresampled.
-    let output = env.jaci(&["encode", "-m", "halfblock", "--ascii-style", "tinted", "-w", "4", IMAGE]);
+    let output = env.senna(&["encode", "-m", "halfblock", "--ascii-style", "tinted", "-w", "4", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), golden("4x4-halfblock.ansi"));
@@ -694,7 +694,7 @@ fn quadrant_mode_from_the_option() {
     let env = Env::new();
 
     // 2 columns at ratio 1 is 2×2 quadrant cells: the fixture unresampled.
-    let output = env.jaci(&["encode", "-m", "quadrant", "--ratio", "1", "-w", "2", IMAGE]);
+    let output = env.senna(&["encode", "-m", "quadrant", "--ratio", "1", "-w", "2", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), golden("4x4-quadrant.ansi"));
@@ -704,7 +704,7 @@ fn quadrant_mode_from_the_option() {
 fn unknown_ascii_style_is_a_usage_error() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", "--ascii-style", "neon", IMAGE]);
+    let output = env.senna(&["encode", "--ascii-style", "neon", IMAGE]);
 
     assert_eq!(output.status.code(), Some(2));
     assert!(!env.art_path().exists());
@@ -773,7 +773,7 @@ git commit -m "feat(encode): default to bright ascii and add --ascii-style" -m "
 
 ---
 
-### Task 5: `jaci init -i` asks for the ascii style
+### Task 5: `senna init -i` asks for the ascii style
 
 **Files:**
 - Modify: `src/init.rs` (`Settings`, `Settings::encode`, `InitError`, `ask_settings`, a `parse_style` beside `parse_mode`, the unit tests)
@@ -783,7 +783,7 @@ git commit -m "feat(encode): default to bright ascii and add --ascii-style" -m "
 - Consumes: `AsciiStyle` and `Named`; `config::Encode` from Task 4; the full template of Task 4, which already writes `encode.ascii_style`.
 - Produces:
   - `init::Settings { pub mode: Mode, pub ascii_style: AsciiStyle, pub width: u32, pub shown: [bool; BLOCK_COUNT] }`; `Settings::encode()` carries the style.
-  - `InitError::InvalidStyle(String)`, displayed as `jaci: '<answer>' is not a valid ascii style`.
+  - `InitError::InvalidStyle(String)`, displayed as `senna: '<answer>' is not a valid ascii style`.
   - The prompt `Ascii style (plain, bright, dense, tinted) [bright]: `, asked right after the mode prompt and only when the mode answered is ascii.
 
 - [ ] **Step 1: Write the failing tests**
@@ -801,7 +801,7 @@ git commit -m "feat(encode): default to bright ascii and add --ascii-style" -m "
 fn interactive_init_asks_the_style_for_ascii() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(
+    let output = env.senna_with_input(
         &["init", "-i", IMAGE],
         &format!("ascii\ntinted\n40\n{}", "\n".repeat(7)),
     );
@@ -826,12 +826,12 @@ fn interactive_init_asks_the_style_for_ascii() {
 fn invalid_style_stops_init() {
     let env = Env::new();
 
-    let output = env.jaci_with_input(&["init", "-i", IMAGE], "ascii\nneon\n");
+    let output = env.senna_with_input(&["init", "-i", IMAGE], "ascii\nneon\n");
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: 'neon' is not a valid ascii style\n{HELP_LINE}\n")
+        format!("senna: 'neon' is not a valid ascii style\n{HELP_LINE}\n")
     );
     assert!(!env.config_folder().exists());
 }
@@ -856,8 +856,8 @@ Expected: PASS.
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo build --release
-for style in plain bright dense tinted; do ./target/release/jaci encode ~/Pictures/jeff-iron-man-small.png --ascii-style $style -o /tmp/jaci-$style.ansi; done
-./target/release/jaci encode ~/Pictures/jeff-iron-man-small.png -m quadrant -o /tmp/jaci-quadrant.ansi
+for style in plain bright dense tinted; do ./target/release/senna encode ~/Pictures/jeff-iron-man-small.png --ascii-style $style -o /tmp/senna-$style.ansi; done
+./target/release/senna encode ~/Pictures/jeff-iron-man-small.png -m quadrant -o /tmp/senna-quadrant.ansi
 git add src/init.rs src/cli.rs tests/cli_init.rs
 git commit -m "feat(init): ask for the ascii style in interactive init" -m "- Ask it right after the render mode, and only for ascii"
 ```

@@ -24,14 +24,14 @@ impl fmt::Display for ImageInputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound { path, .. } => {
-                write!(f, "jaci: image not found: {}", path.display())
+                write!(f, "senna: image not found: {}", path.display())
             }
             Self::Read { path, source } => {
-                write!(f, "jaci: cannot read image {}: {source}", path.display())
+                write!(f, "senna: cannot read image {}: {source}", path.display())
             }
             Self::Decode { path, .. } => write!(
                 f,
-                "jaci: cannot decode image {}: unsupported or corrupt file",
+                "senna: cannot decode image {}: unsupported or corrupt file",
                 path.display()
             ),
         }

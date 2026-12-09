@@ -1,7 +1,7 @@
 use std::io;
 
 use image::Rgba;
-use jaci::image_input;
+use senna::image_input;
 
 #[test]
 fn supported_formats_load() {
@@ -29,7 +29,7 @@ fn gif_first_frame() {
 fn missing_image_reported() {
     let error = image_input::read("missing.png").unwrap_err();
 
-    assert_eq!(error.to_string(), "jaci: image not found: missing.png");
+    assert_eq!(error.to_string(), "senna: image not found: missing.png");
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn corrupt_image_reported() {
 
     assert_eq!(
         error.to_string(),
-        "jaci: cannot decode image test_fixtures/corrupt.png: unsupported or corrupt file"
+        "senna: cannot decode image test_fixtures/corrupt.png: unsupported or corrupt file"
     );
 }
 
@@ -49,7 +49,7 @@ fn unreadable_image_reported() {
     assert_eq!(
         error.to_string(),
         format!(
-            "jaci: cannot read image test_fixtures: {}",
+            "senna: cannot read image test_fixtures: {}",
             io::Error::from_raw_os_error(libc::EISDIR)
         )
     );

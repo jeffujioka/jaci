@@ -61,13 +61,13 @@ jobs:
         # bash with pipefail, so a failed objdump fails the step.
         shell: bash
         run: |
-          versions=$(objdump -T target/${{ matrix.target }}/release/jaci | grep -o 'GLIBC_[0-9.]*' | sort -uV)
+          versions=$(objdump -T target/${{ matrix.target }}/release/senna | grep -o 'GLIBC_[0-9.]*' | sort -uV)
           echo "$versions"
           test -n "$versions"
           test "$(printf '%s\nGLIBC_2.17\n' "$versions" | sort -V | tail -n 1)" = GLIBC_2.17
       # The licence goes beside the binary in every archive.
-      - run: tar -czf jaci-${{ github.ref_name }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release jaci -C "$GITHUB_WORKSPACE" LICENSE
-      - run: gh release upload "$GITHUB_REF_NAME" jaci-${{ github.ref_name }}-${{ matrix.target }}.tar.gz --clobber
+      - run: tar -czf senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release senna -C "$GITHUB_WORKSPACE" LICENSE
+      - run: gh release upload "$GITHUB_REF_NAME" senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -5,11 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{banner, content_block, read_cache};
-use jaci::cache::{self, Cache};
-use jaci::config::{Align, Block, BlockText, Style, Text, TextBlock, Valign};
-use jaci::sysinfo::StaticVariable::{Hostname, User};
-use jaci::template::Segment;
-use jaci::text;
+use senna::cache::{self, Cache};
+use senna::config::{Align, Block, BlockText, Style, Text, TextBlock, Valign};
+use senna::sysinfo::StaticVariable::{Hostname, User};
+use senna::template::Segment;
+use senna::text;
 use tempfile::TempDir;
 
 /// A normal block without colour whose `command` is `command`.
@@ -129,7 +129,7 @@ fn failed_command_shows_unknown() {
     let lines = resolve(
         &[
             content_block("{cmd:exit 3}"),
-            command("no-such-command-jaci"),
+            command("no-such-command-senna"),
         ],
         &Cache::default(),
     );

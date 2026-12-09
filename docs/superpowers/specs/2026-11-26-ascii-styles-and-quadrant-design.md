@@ -1,6 +1,6 @@
 # Ascii styles and a quadrant mode: design
 
-Date: 2026-11-26. Builds on jaci as it stands on `feat/jaci` (pull request #12).
+Date: 2026-11-26. Builds on senna as it stands on `feat/senna` (pull request #12).
 
 ## Intent and why
 
@@ -10,7 +10,7 @@ Jeff encoded a photo at the default settings and found the art "too blocky/blur,
 - he wants to choose among several ascii looks, including today's;
 - the block art should get a sharper option that keeps the same size.
 
-Success: `jaci encode photo.png` with no options gives art in which he recognises the photo in Orca and the Mac Terminal, at the size it has today.
+Success: `senna encode photo.png` with no options gives art in which he recognises the photo in Orca and the Mac Terminal, at the size it has today.
 
 ## Goals
 
@@ -37,7 +37,7 @@ Success: `jaci encode photo.png` with no options gives art in which he recognise
 - Rust 1.87, edition 2024, the `image` 0.25 crate already in use; no new dependency.
 - Output is deterministic across macOS and Linux, so golden files can pin it: the brightness maths uses only integer arithmetic, `+ − × ÷` and `sqrt` on `f64` (all correctly rounded), never `powf`.
 - A transparent pixel is a space with no escape, and every coloured cell ends in `ESC[0m`, as today.
-- jaci is not released: the default mode, the config type and `render::ascii`'s signature may change freely.
+- senna is not released: the default mode, the config type and `render::ascii`'s signature may change freely.
 
 ## Approaches
 
@@ -67,7 +67,7 @@ The modes, in the order help text, messages and prompts list them: `ascii`, `hal
 
 ### Ascii styles
 
-`--ascii-style <plain|bright|dense|tinted>` on `jaci encode`, and `ascii_style` under `[encode]` in `config.toml`. The option beats the config, which beats the default `bright`. In any other mode the style is ignored, as `--charset` is today. A bad config value reads `encode.ascii_style must be one of plain, bright, dense, tinted`.
+`--ascii-style <plain|bright|dense|tinted>` on `senna encode`, and `ascii_style` under `[encode]` in `config.toml`. The option beats the config, which beats the default `bright`. In any other mode the style is ignored, as `--charset` is today. A bad config value reads `encode.ascii_style must be one of plain, bright, dense, tinted`.
 
 The characters come from `--charset`, else `[encode].charset`, else the style's own set:
 
@@ -111,9 +111,9 @@ Pixels past the image's edge count as transparent, as in the other modes.
 
 ### Init
 
-- `jaci init <image>` writes `mode = "ascii"` and `ascii_style = "bright"`, each with a comment line above it.
+- `senna init <image>` writes `mode = "ascii"` and `ascii_style = "bright"`, each with a comment line above it.
 - The full config no longer sets `charset`; it shows it as a commented-out example with its comment, the way `command` and `color` are shown, so the style's own characters apply.
-- `jaci init -i` asks `Render mode (ascii, halfblock, quadrant, braille) [ascii]: `, then, only when the answer is ascii, `Ascii style (plain, bright, dense, tinted) [bright]: `, then the width and the variables as today. An answer that names no style stops init with `jaci: '<answer>' is not a valid ascii style`, exit 1, nothing written.
+- `senna init -i` asks `Render mode (ascii, halfblock, quadrant, braille) [ascii]: `, then, only when the answer is ascii, `Ascii style (plain, bright, dense, tinted) [bright]: `, then the width and the variables as today. An answer that names no style stops init with `senna: '<answer>' is not a valid ascii style`, exit 1, nothing written.
 - `--minimal` writes no `[encode]` keys, so it follows the new defaults.
 
 ## Calls I made (not Jeff's words)
@@ -143,9 +143,9 @@ Pixels past the image's edge count as transparent, as in the other modes.
 
 - Golden art files for `bright`, `dense`, `tinted` and `quadrant` on `test_fixtures/4x4.png`, computed outside the renderer.
 - `plain` still matches `test_fixtures/4x4-ascii.ansi`; halfblock and braille still match theirs.
-- `jaci encode test_fixtures/4x4.png` with no options writes ascii art in the `bright` style, 80 by 40.
+- `senna encode test_fixtures/4x4.png` with no options writes ascii art in the `bright` style, 80 by 40.
 - Option beats config for `--ascii-style`; a bad `ascii_style` in the config names the key and its values.
 - `dense` uses its 70 characters unless a charset is given.
 - Quadrant: `--full` on a 200-pixel-wide image is 100 columns; an opaque resampled image comes out sharpened, a transparent one and an unresized one do not.
-- `jaci init -i` asks the style only for ascii, and the config it writes loads back with the answers.
+- `senna init -i` asks the style only for ascii, and the config it writes loads back with the answers.
 - The whole suite passes on macOS and in the Linux container.

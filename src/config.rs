@@ -17,7 +17,7 @@ use crate::render::{AsciiStyle, Charset, Mode};
 use crate::size::{self, DEFAULT_COLUMNS, DEFAULT_RATIO};
 use crate::template::{self, Segment};
 
-const FOLDER_NAME: &str = "jaci";
+const FOLDER_NAME: &str = "senna";
 /// The config file's name in the config folder.
 pub const FILE_NAME: &str = "config.toml";
 /// The default art file's name in the config folder.
@@ -28,8 +28,8 @@ const DEFAULT_MAX_WIDTH: u32 = 60;
 /// The start of a `[banner].image` that names the home folder.
 pub(crate) const HOME_PREFIX: &str = "~/";
 
-/// The config folder: `<xdg_config_home>/jaci` when `XDG_CONFIG_HOME` is set
-/// and not empty, else `<home>/.config/jaci`.
+/// The config folder: `<xdg_config_home>/senna` when `XDG_CONFIG_HOME` is set
+/// and not empty, else `<home>/.config/senna`.
 pub fn folder(xdg_config_home: Option<&OsStr>, home: &Path) -> PathBuf {
     match xdg_config_home {
         Some(xdg_config_home) if !xdg_config_home.is_empty() => {
@@ -238,7 +238,7 @@ impl Named for Style {
 }
 
 /// Why the config could not be loaded. Every message reads
-/// `jaci: config <path>: line <n>: <problem>`, without `line <n>: ` when the
+/// `senna: config <path>: line <n>: <problem>`, without `line <n>: ` when the
 /// line is unknown.
 #[derive(Debug)]
 pub enum ConfigError {
@@ -265,7 +265,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read { path, source } => {
-                write!(f, "jaci: config {}: cannot read: {source}", path.display())
+                write!(f, "senna: config {}: cannot read: {source}", path.display())
             }
             Self::Syntax {
                 path,
@@ -273,7 +273,7 @@ impl fmt::Display for ConfigError {
                 source,
             } => write!(
                 f,
-                "jaci: config {}: line {line}: {}",
+                "senna: config {}: line {line}: {}",
                 path.display(),
                 source.message()
             ),
@@ -281,12 +281,12 @@ impl fmt::Display for ConfigError {
                 path,
                 line: None,
                 source,
-            } => write!(f, "jaci: config {}: {}", path.display(), source.message()),
+            } => write!(f, "senna: config {}: {}", path.display(), source.message()),
             Self::Invalid {
                 path,
                 line,
                 problem,
-            } => write!(f, "jaci: config {}: line {line}: {problem}", path.display()),
+            } => write!(f, "senna: config {}: line {line}: {problem}", path.display()),
         }
     }
 }

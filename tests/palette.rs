@@ -1,5 +1,5 @@
-use jaci::art_file;
-use jaci::palette;
+use senna::art_file;
+use senna::palette;
 use tempfile::TempDir;
 
 /// The palette of an art file of one row whose cells use `colours`, in order,

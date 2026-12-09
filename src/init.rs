@@ -1,4 +1,4 @@
-//! `jaci init`'s config templates, the full one and the minimal one, and the
+//! `senna init`'s config templates, the full one and the minimal one, and the
 //! questions it asks on stdin and stdout.
 
 use std::error::Error;
@@ -244,28 +244,28 @@ impl fmt::Display for InitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoImage => {
-                f.write_str("Which image should jaci use? Run 'jaci init <image>' to get started.")
+                f.write_str("Which image should senna use? Run 'senna init <image>' to get started.")
             }
             Self::Cancelled { path } => {
-                write!(f, "jaci: init cancelled; {} left unchanged", path.display())
+                write!(f, "senna: init cancelled; {} left unchanged", path.display())
             }
-            Self::InvalidMode(answer) => write!(f, "jaci: '{answer}' is not a valid render mode"),
-            Self::InvalidStyle(answer) => write!(f, "jaci: '{answer}' is not a valid ascii style"),
-            Self::InvalidWidth(answer) => write!(f, "jaci: '{answer}' is not a valid width"),
-            Self::InvalidAnswer(answer) => write!(f, "jaci: '{answer}' is not a valid answer"),
+            Self::InvalidMode(answer) => write!(f, "senna: '{answer}' is not a valid render mode"),
+            Self::InvalidStyle(answer) => write!(f, "senna: '{answer}' is not a valid ascii style"),
+            Self::InvalidWidth(answer) => write!(f, "senna: '{answer}' is not a valid width"),
+            Self::InvalidAnswer(answer) => write!(f, "senna: '{answer}' is not a valid answer"),
             Self::StyleNeedsAscii(mode) => write!(
                 f,
-                "jaci: --ascii-style needs the ascii render mode, but the mode is {}",
+                "senna: --ascii-style needs the ascii render mode, but the mode is {}",
                 mode.name()
             ),
-            Self::Prompt(source) => write!(f, "jaci: cannot ask init's questions: {source}"),
+            Self::Prompt(source) => write!(f, "senna: cannot ask init's questions: {source}"),
             Self::NotUtf8 { path } => write!(
                 f,
-                "jaci: cannot name the art file {} in the config: it is not UTF-8",
+                "senna: cannot name the art file {} in the config: it is not UTF-8",
                 path.display()
             ),
             Self::Write { path, source } => {
-                write!(f, "jaci: cannot write config {}: {source}", path.display())
+                write!(f, "senna: cannot write config {}: {source}", path.display())
             }
         }
     }
@@ -379,7 +379,7 @@ pub fn full<'a>(
     }
     format!(
         "\
-# jaci's config. Every key is optional; left out, it takes its default.
+# senna's config. Every key is optional; left out, it takes its default.
 
 [encode]
 # The render mode: {modes}.
@@ -629,16 +629,16 @@ mod tests {
 
     #[test]
     fn image_under_home_starts_with_tilde() {
-        let value = image_value(Path::new("/h/.config/jaci/art.ansi"), Path::new("/h"));
+        let value = image_value(Path::new("/h/.config/senna/art.ansi"), Path::new("/h"));
 
-        assert_eq!(value.unwrap(), "~/.config/jaci/art.ansi");
+        assert_eq!(value.unwrap(), "~/.config/senna/art.ansi");
     }
 
     #[test]
     fn image_elsewhere_stays_absolute() {
-        let value = image_value(Path::new("/x/jaci/art.ansi"), Path::new("/h"));
+        let value = image_value(Path::new("/x/senna/art.ansi"), Path::new("/h"));
 
-        assert_eq!(value.unwrap(), "/x/jaci/art.ansi");
+        assert_eq!(value.unwrap(), "/x/senna/art.ansi");
     }
 
     #[test]
@@ -647,7 +647,7 @@ mod tests {
 
         assert_eq!(
             text.lines().next(),
-            Some("# jaci's config. Every key is optional; left out, it takes its default.")
+            Some("# senna's config. Every key is optional; left out, it takes its default.")
         );
     }
 
@@ -684,21 +684,21 @@ mod tests {
 
         assert_eq!(
             message(parse_mode("Braille", Mode::Halfblock).map(drop)),
-            "jaci: 'Braille' is not a valid render mode"
+            "senna: 'Braille' is not a valid render mode"
         );
         assert_eq!(
             message(parse_style("Tinted", AsciiStyle::Bright).map(drop)),
-            "jaci: 'Tinted' is not a valid ascii style"
+            "senna: 'Tinted' is not a valid ascii style"
         );
         for width in ["0", "-3", "4.5", "wide"] {
             assert_eq!(
                 message(parse_width(width, 80).map(drop)),
-                format!("jaci: '{width}' is not a valid width")
+                format!("senna: '{width}' is not a valid width")
             );
         }
         assert_eq!(
             message(parse_yes_no("maybe", true).map(drop)),
-            "jaci: 'maybe' is not a valid answer"
+            "senna: 'maybe' is not a valid answer"
         );
     }
 

@@ -1,4 +1,4 @@
-//! Installation: `cargo install` gives a `jaci` binary, and the release
+//! Installation: `cargo install` gives a `senna` binary, and the release
 //! workflow builds one archive per release target on a pushed `v*` tag.
 
 use std::fs;
@@ -20,8 +20,8 @@ const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
 const TAG: &str = "\"$GITHUB_REF_NAME\"";
 
 #[test]
-#[ignore = "runs a full release build of jaci through cargo install"]
-fn cargo_install_gives_jaci_binary() {
+#[ignore = "runs a full release build of senna through cargo install"]
+fn cargo_install_gives_senna_binary() {
     let scratch = TempDir::new().unwrap();
     let root = scratch.path().join("root");
     let install = Command::new(env!("CARGO"))
@@ -43,7 +43,7 @@ fn cargo_install_gives_jaci_binary() {
         String::from_utf8_lossy(&install.stderr)
     );
 
-    let version = Command::new(root.join("bin").join("jaci"))
+    let version = Command::new(root.join("bin").join("senna"))
         .arg("--version")
         .output()
         .unwrap();
@@ -51,7 +51,7 @@ fn cargo_install_gives_jaci_binary() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8(version.stdout).unwrap(),
-        format!("jaci {}\n", env!("CARGO_PKG_VERSION"))
+        format!("senna {}\n", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -212,11 +212,11 @@ fn tagged_release_builds_three_targets() {
         }
 
         // The binary and, beside it, the licence it is released under.
-        let archive = format!("jaci-${{{{ github.ref_name }}}}-{target}.tar.gz");
+        let archive = format!("senna-${{{{ github.ref_name }}}}-{target}.tar.gz");
         let packaged = step(
             &|step| {
                 step == format!(
-                    "tar -czf {archive} -C target/{target}/release jaci \
+                    "tar -czf {archive} -C target/{target}/release senna \
                      -C \"$GITHUB_WORKSPACE\" LICENSE"
                 )
             },

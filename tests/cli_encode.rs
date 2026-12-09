@@ -1,4 +1,4 @@
-//! `jaci encode`, run as the built binary with piped stdio and its config
+//! `senna encode`, run as the built binary with piped stdio and its config
 //! folder and home folder in temporary folders.
 
 mod common;
@@ -16,10 +16,10 @@ const ASCII_GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test_fixtures/4
 fn broken_config_stops_encode() {
     let env = Env::with_config("[encode");
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let prefix = format!("jaci: config {}: line 1: ", env.config_path().display());
+    let prefix = format!("senna: config {}: line 1: ", env.config_path().display());
     assert!(stderr(&output).starts_with(&prefix), "{}", stderr(&output));
     assert!(!env.art_path().exists());
 }
@@ -28,7 +28,7 @@ fn broken_config_stops_encode() {
 fn config_value_applies() {
     let env = Env::with_config("[encode]\nwidth = 10\n");
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read_art(&env.art_path()).columns(), 10);
@@ -38,7 +38,7 @@ fn config_value_applies() {
 fn option_beats_config() {
     let env = Env::with_config("[encode]\nwidth = 10\n");
 
-    let output = env.jaci(&["encode", "-w", "20", IMAGE]);
+    let output = env.senna(&["encode", "-w", "20", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read_art(&env.art_path()).columns(), 20);
@@ -48,7 +48,7 @@ fn option_beats_config() {
 fn encode_writes_default_art_file() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let art = read_art(&env.art_path());
@@ -63,7 +63,7 @@ fn encode_writes_config_image_path() {
     let image = tmp.path().join("a/b/art.ansi");
     let env = Env::with_config(&format!("[banner]\nimage = '{}'\n", image.display()));
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     read_art(&image);
@@ -76,7 +76,7 @@ fn output_option_names_file() {
     let tmp = TempDir::new().unwrap();
     let out = tmp.path().join("out.ansi");
 
-    let output = env.jaci(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
+    let output = env.senna(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     read_art(&out);
@@ -90,7 +90,7 @@ fn existing_art_file_replaced() {
     let out = tmp.path().join("out.ansi");
     fs::write(&out, "old").unwrap();
 
-    let output = env.jaci(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
+    let output = env.senna(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let art = read_art(&out);
@@ -101,12 +101,12 @@ fn existing_art_file_replaced() {
 fn error_ends_with_help_line() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", "missing.png"]);
+    let output = env.senna(&["encode", "missing.png"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: image not found: missing.png\n{HELP_LINE}\n")
+        format!("senna: image not found: missing.png\n{HELP_LINE}\n")
     );
 }
 
@@ -115,7 +115,7 @@ fn width_and_scale_refused() {
     let env = Env::new();
     fs::create_dir_all(env.config_folder()).unwrap();
 
-    let output = env.jaci(&["encode", "-w", "40", "-s", "50", IMAGE]);
+    let output = env.senna(&["encode", "-w", "40", "-s", "50", IMAGE]);
 
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     assert!(!env.art_path().exists());
@@ -135,7 +135,7 @@ fn out_of_range_options_are_usage_errors() {
         ["--mode", "sixel"],
         ["--widht", "10"],
     ] {
-        let output = env.jaci(&["encode", args[0], args[1], IMAGE]);
+        let output = env.senna(&["encode", args[0], args[1], IMAGE]);
 
         assert_eq!(
             output.status.code(),
@@ -151,12 +151,12 @@ fn out_of_range_options_are_usage_errors() {
 fn auto_needs_a_terminal() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", "--auto", IMAGE]);
+    let output = env.senna(&["encode", "--auto", IMAGE]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        format!("jaci: --auto needs a terminal to measure\n{HELP_LINE}\n")
+        format!("senna: --auto needs a terminal to measure\n{HELP_LINE}\n")
     );
     assert!(!env.art_path().exists());
 }
@@ -169,10 +169,10 @@ fn write_failure_names_art_file() {
     fs::write(&blocker, "").unwrap();
     let out = blocker.join("out.ansi");
 
-    let output = env.jaci(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
+    let output = env.senna(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
 
     assert_eq!(output.status.code(), Some(1));
-    let prefix = format!("jaci: cannot write art file {}: ", out.display());
+    let prefix = format!("senna: cannot write art file {}: ", out.display());
     let stderr = stderr(&output);
     assert!(stderr.starts_with(&prefix), "{stderr}");
     assert!(stderr.ends_with(&format!("\n{HELP_LINE}\n")), "{stderr}");
@@ -190,7 +190,7 @@ fn art_too_large_is_refused() {
         ),
         (&["-w", "20000"][..], "20000×10000"),
     ] {
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(
             output.status.code(),
@@ -200,7 +200,7 @@ fn art_too_large_is_refused() {
         );
         assert_eq!(
             stderr(&output),
-            format!("jaci: art of {cells} cells is too large\n{HELP_LINE}\n"),
+            format!("senna: art of {cells} cells is too large\n{HELP_LINE}\n"),
             "{args:?}"
         );
     }
@@ -211,7 +211,7 @@ fn art_too_large_is_refused() {
 fn options_pick_mode_and_ratio() {
     let env = Env::new();
 
-    let output = env.jaci(&[
+    let output = env.senna(&[
         "encode",
         "-m",
         "ascii",
@@ -233,7 +233,7 @@ fn config_picks_mode_and_ratio() {
     let env =
         Env::with_config("[encode]\nmode = 'ascii'\nascii_style = 'plain'\nratio = 1\nwidth = 4\n");
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), read(Path::new(ASCII_GOLDEN)));
@@ -244,7 +244,7 @@ fn charset_from_config_then_option() {
     let env = Env::with_config("[encode]\nmode = 'ascii'\ncharset = '#'\n");
 
     for (args, glyph) in [(&[][..], '#'), (&["--charset", "@"][..], '@')] {
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let glyphs = plain(&read(&env.art_path()));
@@ -269,7 +269,7 @@ fn default_is_bright_ascii() {
     let env = Env::new();
 
     // 4 columns at ratio 1 is the fixture's own 4×4 pixels, unresampled.
-    let output = env.jaci(&["encode", "--ratio", "1", "-w", "4", IMAGE]);
+    let output = env.senna(&["encode", "--ratio", "1", "-w", "4", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), golden("4x4-ascii-bright.ansi"));
@@ -283,7 +283,7 @@ fn ascii_style_from_config_then_option() {
         (&[][..], "4x4-ascii-tinted.ansi"),
         (&["--ascii-style", "dense"][..], "4x4-ascii-dense.ansi"),
     ] {
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(read(&env.art_path()), golden(name));
@@ -298,7 +298,7 @@ fn charset_beats_the_dense_style() {
     ] {
         let env = Env::with_config(config);
 
-        let output = env.jaci(&[&["encode"], args, &[IMAGE]].concat());
+        let output = env.senna(&[&["encode"], args, &[IMAGE]].concat());
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let glyphs = plain(&read(&env.art_path()));
@@ -315,7 +315,7 @@ fn ascii_style_is_ignored_outside_ascii() {
     let env = Env::new();
 
     // 4 columns at ratio 0.5 is 4×2 halfblock cells: the fixture unresampled.
-    let output = env.jaci(&[
+    let output = env.senna(&[
         "encode",
         "-m",
         "halfblock",
@@ -335,7 +335,7 @@ fn quadrant_mode_from_the_option() {
     let env = Env::new();
 
     // 2 columns at ratio 1 is 2×2 quadrant cells: the fixture unresampled.
-    let output = env.jaci(&["encode", "-m", "quadrant", "--ratio", "1", "-w", "2", IMAGE]);
+    let output = env.senna(&["encode", "-m", "quadrant", "--ratio", "1", "-w", "2", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(read(&env.art_path()), golden("4x4-quadrant.ansi"));
@@ -345,7 +345,7 @@ fn quadrant_mode_from_the_option() {
 fn unknown_ascii_style_is_a_usage_error() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", "--ascii-style", "neon", IMAGE]);
+    let output = env.senna(&["encode", "--ascii-style", "neon", IMAGE]);
 
     assert_eq!(output.status.code(), Some(2));
     assert!(!env.art_path().exists());
@@ -355,7 +355,7 @@ fn unknown_ascii_style_is_a_usage_error() {
 fn encode_keeps_saved_image() {
     let env = Env::new();
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = read_png(&env.config_folder().join("image.png"));
@@ -371,7 +371,7 @@ fn large_image_is_shrunk() {
         .save(&large)
         .unwrap();
 
-    let output = env.jaci(&["encode", large.to_str().unwrap()]);
+    let output = env.senna(&["encode", large.to_str().unwrap()]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = read_png(&env.config_folder().join("image.png"));
@@ -384,7 +384,7 @@ fn output_option_keeps_no_saved_image() {
     let tmp = TempDir::new().unwrap();
     let out = tmp.path().join("out.ansi");
 
-    let output = env.jaci(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
+    let output = env.senna(&["encode", "-o", out.to_str().unwrap(), IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(!env.config_folder().join("image.png").exists());
@@ -398,7 +398,7 @@ fn new_saved_image_drops_sized_art() {
     fs::create_dir_all(&sizes).unwrap();
     fs::write(sizes.join("38.ansi"), "old").unwrap();
 
-    let output = env.jaci(&["encode", IMAGE]);
+    let output = env.senna(&["encode", IMAGE]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let left = fs::read_dir(&sizes).map_or(0, Iterator::count);
@@ -407,7 +407,7 @@ fn new_saved_image_drops_sized_art() {
 
 #[test]
 fn help_tells_of_the_saved_image() {
-    let output = Env::new().jaci(&["encode", "--help"]);
+    let output = Env::new().senna(&["encode", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let help = one_line(&stdout(&output));

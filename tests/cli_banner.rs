@@ -1,4 +1,4 @@
-//! `jaci banner`, run as the built binary on a pseudo-terminal of a fixed
+//! `senna banner`, run as the built binary on a pseudo-terminal of a fixed
 //! size, or with piped stdout, its config folder and home folder in
 //! temporary folders.
 
@@ -12,7 +12,7 @@ use common::{
     Env, HELP_LINE, TerminalRun, assert_quiet_success, config_with, in_terminal, in_terminal_sized,
     one_line, read_art, read_cache, stderr, stdout,
 };
-use jaci::sysinfo::StaticVariable::Hostname;
+use senna::sysinfo::StaticVariable::Hostname;
 use tempfile::TempDir;
 
 const HALFBLOCK: &str = concat!(
@@ -37,7 +37,7 @@ impl Env {
         fs::write(self.cache_path(), toml).unwrap();
     }
 
-    /// Runs `jaci <args>` on the pseudo-terminal.
+    /// Runs `senna <args>` on the pseudo-terminal.
     fn banner(&self, args: &[&str]) -> TerminalRun {
         in_terminal(self.command(args))
     }
@@ -57,19 +57,19 @@ impl Env {
         names
     }
 
-    /// Runs `jaci banner` on a pseudo-terminal `columns` wide and `rows`
+    /// Runs `senna banner` on a pseudo-terminal `columns` wide and `rows`
     /// high.
     fn banner_in(&self, columns: u16, rows: u16) -> TerminalRun {
         in_terminal_sized(self.command(&["banner"]), columns, rows)
     }
 
-    /// The art file `jaci encode -w <columns> -o <tmp>/x.ansi` writes from
+    /// The art file `senna encode -w <columns> -o <tmp>/x.ansi` writes from
     /// the saved image with this env's config.
     fn encoded_aside(&self, columns: u32) -> Vec<u8> {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("x.ansi");
         let saved = self.config_folder().join("image.png");
-        let output = self.jaci(&[
+        let output = self.senna(&[
             "encode",
             "-w",
             &columns.to_string(),
@@ -91,11 +91,11 @@ fn set_up(toml: &str) -> Env {
     env
 }
 
-/// [`set_up`]'s config folder after `jaci encode test_fixtures/4x4.png`
+/// [`set_up`]'s config folder after `senna encode test_fixtures/4x4.png`
 /// has run, so it holds a saved image.
 fn with_saved_image(toml: &str) -> Env {
     let env = set_up(toml);
-    let output = env.jaci(&["encode", "test_fixtures/4x4.png"]);
+    let output = env.senna(&["encode", "test_fixtures/4x4.png"]);
     assert_quiet_success(&output);
     env
 }
@@ -173,8 +173,8 @@ fn refresh_cache_writes_cache_first() {
 fn banner_starts_fast() {
     let env = set_up(&config_with(&["{ram} {disk} {uptime}"]));
     // The first start of a freshly built binary from a process pays for
-    // macOS's one-time assessment of it, about 150 ms that is not jaci's.
-    let warm_up = env.jaci(&["--version"]);
+    // macOS's one-time assessment of it, about 150 ms that is not senna's.
+    let warm_up = env.senna(&["--version"]);
     assert!(warm_up.status.success(), "{}", stderr(&warm_up));
 
     let run = env.banner(&["banner"]);
@@ -216,7 +216,7 @@ fn nothing_set_up() {
 
     assert_setup_message(
         &run,
-        "First time? Welcome! jaci needs a quick setup — run 'jaci init' and you're good to go.",
+        "First time? Welcome! senna needs a quick setup — run 'senna init' and you're good to go.",
     );
 }
 
@@ -229,7 +229,7 @@ fn art_file_missing() {
 
     assert_setup_message(
         &run,
-        "Your banner needs an image! Run 'jaci encode <image>' to turn one into terminal art.",
+        "Your banner needs an image! Run 'senna encode <image>' to turn one into terminal art.",
     );
 }
 
@@ -240,7 +240,7 @@ fn cache_missing() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'jaci cache' to finish setting up.");
+    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
 }
 
 #[test]
@@ -249,14 +249,14 @@ fn used_static_variable_missing_from_cache() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'jaci cache' to finish setting up.");
+    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
 }
 
 #[test]
 fn piped_banner_prints_nothing() {
     let env = Env::new();
 
-    let output = env.jaci(&["banner", "--refresh-cache"]);
+    let output = env.senna(&["banner", "--refresh-cache"]);
 
     assert_quiet_success(&output);
     assert!(!env.cache_path().exists());
@@ -344,7 +344,7 @@ fn title_needs_its_variables_in_cache() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'jaci cache' to finish setting up.");
+    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn pane_of_unknown_size_shows_todays_banner() {
 
 #[test]
 fn help_tells_of_the_layout_and_the_saved_image() {
-    let output = Env::new().jaci(&["banner", "--help"]);
+    let output = Env::new().senna(&["banner", "--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let help = one_line(&stdout(&output));
