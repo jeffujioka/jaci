@@ -11,6 +11,10 @@ Ayrton Senna, founded that same year by his sister Viviane, works for public edu
 reached students in more than 3,000 Brazilian municipalities, and in 2023 Brazil named him patron of
 Brazilian sport.
 
+With Senna on the screen every time a terminal opens, he stays present in my memory and in the
+memory of every fan who happens to use this project, and even more in the memory of those who
+choose a banner with Ayrton Senna on it.
+
 Obrigado, Ayrton.
 
 Turn any image into 24-bit colour ANSI art and show it, next to your system info, every time a
