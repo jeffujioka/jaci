@@ -2,9 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
-use jaci::art_file;
-use jaci::named::Named;
-use jaci::render::{self, AsciiStyle, Charset};
+use senna::art_file;
+use senna::named::Named;
+use senna::render::{self, AsciiStyle, Charset};
 use tempfile::TempDir;
 
 const TRANSPARENT: Rgba<u8> = Rgba([0, 0, 0, 0]);

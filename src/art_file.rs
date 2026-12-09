@@ -58,9 +58,9 @@ impl fmt::Display for ArtFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => {
-                write!(f, "jaci: cannot read art file {}: {source}", path.display())
+                write!(f, "senna: cannot read art file {}: {source}", path.display())
             }
-            Self::Empty { path } => write!(f, "jaci: art file {} is empty", path.display()),
+            Self::Empty { path } => write!(f, "senna: art file {} is empty", path.display()),
             Self::UnevenRows {
                 path,
                 line,
@@ -68,7 +68,7 @@ impl fmt::Display for ArtFileError {
                 first_width,
             } => write!(
                 f,
-                "jaci: art file {}: line {line} is {width} columns wide, line 1 is {first_width}",
+                "senna: art file {}: line {line} is {width} columns wide, line 1 is {first_width}",
                 path.display()
             ),
         }

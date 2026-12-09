@@ -1,6 +1,6 @@
 use std::fs;
 
-use jaci::art_file::{self, ArtFileError};
+use senna::art_file::{self, ArtFileError};
 use tempfile::TempDir;
 
 #[test]
@@ -40,7 +40,7 @@ fn empty_art_file_refused() {
     assert!(matches!(error, ArtFileError::Empty { .. }));
     assert_eq!(
         error.to_string(),
-        format!("jaci: art file {} is empty", path.display())
+        format!("senna: art file {} is empty", path.display())
     );
     assert!(error.to_string().ends_with("empty.ansi is empty"));
 }
@@ -61,7 +61,7 @@ fn uneven_rows_refused() {
     assert_eq!(
         error.to_string(),
         format!(
-            "jaci: art file {}: line 2 is 4 columns wide, line 1 is 5",
+            "senna: art file {}: line 2 is 4 columns wide, line 1 is 5",
             path.display()
         )
     );

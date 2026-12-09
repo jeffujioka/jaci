@@ -58,15 +58,15 @@ impl fmt::Display for CacheError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read { path, source } => {
-                write!(f, "jaci: cannot read cache {}: {source}", path.display())
+                write!(f, "senna: cannot read cache {}: {source}", path.display())
             }
             Self::Damaged { path } => write!(
                 f,
-                "jaci: cache {} is damaged; run 'jaci cache' to rebuild it",
+                "senna: cache {} is damaged; run 'senna cache' to rebuild it",
                 path.display()
             ),
             Self::Write { path, source } => {
-                write!(f, "jaci: cannot write cache {}: {source}", path.display())
+                write!(f, "senna: cannot write cache {}: {source}", path.display())
             }
         }
     }

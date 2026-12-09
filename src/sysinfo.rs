@@ -242,7 +242,7 @@ pub fn format_week(time: &libc::tm) -> String {
 }
 
 /// `time` formatted by the C library's `strftime` as `format` says, in the C
-/// locale, as jaci never calls `setlocale`; `None` when it does not fit.
+/// locale, as senna never calls `setlocale`; `None` when it does not fit.
 fn strftime(time: &libc::tm, format: &CStr) -> Option<String> {
     let mut buffer = [0_u8; 64];
     // SAFETY: the pointer and length describe `buffer`, `format` is
@@ -450,7 +450,7 @@ mod macos {
         // SAFETY: vm_statistics64 holds only integers, so all zeros is valid.
         let mut info: libc::vm_statistics64 = unsafe { mem::zeroed() };
         let mut count = libc::HOST_VM_INFO64_COUNT;
-        #[expect(deprecated, reason = "libc points to mach2, which jaci does not use")]
+        #[expect(deprecated, reason = "libc points to mach2, which senna does not use")]
         // SAFETY: mach_host_self has no preconditions.
         let host = unsafe { libc::mach_host_self() };
         // SAFETY: `info` is valid for writes of HOST_VM_INFO64_COUNT

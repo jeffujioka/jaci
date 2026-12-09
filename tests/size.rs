@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use image::imageops::{self, FilterType};
 use image::{Rgba, Rgba32FImage, RgbaImage};
-use jaci::render::Mode;
-use jaci::size::{self, Sizing};
+use senna::render::Mode;
+use senna::size::{self, Sizing};
 
 /// An opaque grey image of `width` × `height` pixels.
 fn image(width: u32, height: u32) -> RgbaImage {

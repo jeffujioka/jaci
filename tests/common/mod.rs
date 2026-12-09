@@ -1,7 +1,7 @@
-//! What the tests share: a run of the built `jaci` with its config folder
+//! What the tests share: a run of the built `senna` with its config folder
 //! and home folder in temporary folders, with piped stdio or with stdout on
 //! a pseudo-terminal of a chosen size, the files such a run reads and
-//! writes, and the banner's layout as `jaci banner` makes it.
+//! writes, and the banner's layout as `senna banner` makes it.
 //!
 //! Each test binary compiles this module whole and uses only part of it, so
 //! the items some binaries leave unused allow dead code.
@@ -16,20 +16,20 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jaci::art_file::{self, Art};
-use jaci::cache::{self, Cache};
-use jaci::compose;
-use jaci::config::{self, Align, Block, BlockText, Config, Style, TextBlock, Valign};
-use jaci::template;
+use senna::art_file::{self, Art};
+use senna::cache::{self, Cache};
+use senna::compose;
+use senna::config::{self, Align, Block, BlockText, Config, Style, TextBlock, Valign};
+use senna::template;
 use tempfile::TempDir;
 
-/// The width of the pseudo-terminal [`in_terminal`] runs jaci on.
+/// The width of the pseudo-terminal [`in_terminal`] runs senna on.
 const TERMINAL_COLUMNS: u16 = 100;
-/// The height of the pseudo-terminal [`in_terminal`] runs jaci on.
+/// The height of the pseudo-terminal [`in_terminal`] runs senna on.
 const TERMINAL_ROWS: u16 = 40;
-/// Follows every error jaci reports.
+/// Follows every error senna reports.
 #[allow(dead_code)]
-pub const HELP_LINE: &str = "Run 'jaci --help' or 'jaci init --help' for more details.";
+pub const HELP_LINE: &str = "Run 'senna --help' or 'senna init --help' for more details.";
 
 /// Held from the creation of fds that are not yet closed on exec until the
 /// child that should get them has been spawned, so no child of another test
@@ -43,7 +43,7 @@ fn lock_spawns() -> MutexGuard<'static, ()> {
     SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A temporary `XDG_CONFIG_HOME` and `HOME` for one run of jaci.
+/// A temporary `XDG_CONFIG_HOME` and `HOME` for one run of senna.
 #[allow(dead_code)]
 pub struct Env {
     xdg_config_home: TempDir,
@@ -70,7 +70,7 @@ impl Env {
 
     #[allow(dead_code)]
     pub fn config_folder(&self) -> PathBuf {
-        self.xdg_config_home.path().join("jaci")
+        self.xdg_config_home.path().join("senna")
     }
 
     #[allow(dead_code)]
@@ -101,7 +101,7 @@ impl Env {
         config::load(&self.config_folder(), self.home()).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// The command `jaci <args>`, run from the crate folder so
+    /// The command `senna <args>`, run from the crate folder so
     /// `test_fixtures/` resolves, with this env's config and home folders.
     /// `COLUMNS` is removed: clap reads it as the terminal width when stdout
     /// is no terminal. `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `TERM` and
@@ -112,7 +112,7 @@ impl Env {
     /// `TERM` itself.
     #[allow(dead_code)]
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_jaci"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_senna"));
         command
             .args(args)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -127,19 +127,19 @@ impl Env {
         command
     }
 
-    /// Runs `jaci <args>` with piped stdout and stderr and a null stdin.
+    /// Runs `senna <args>` with piped stdout and stderr and a null stdin.
     #[allow(dead_code)]
-    pub fn jaci(&self, args: &[&str]) -> Output {
+    pub fn senna(&self, args: &[&str]) -> Output {
         self.run(args, None)
     }
 
-    /// Runs `jaci <args>` with piped stdio, `input` on its stdin.
+    /// Runs `senna <args>` with piped stdio, `input` on its stdin.
     #[allow(dead_code)]
-    pub fn jaci_with_input(&self, args: &[&str], input: &str) -> Output {
+    pub fn senna_with_input(&self, args: &[&str], input: &str) -> Output {
         self.run(args, Some(input))
     }
 
-    /// Runs `jaci <args>` with piped stdout and stderr, and stdin a pipe
+    /// Runs `senna <args>` with piped stdout and stderr, and stdin a pipe
     /// holding `input`, else null.
     fn run(&self, args: &[&str], input: Option<&str>) -> Output {
         let mut command = self.command(args);
@@ -151,12 +151,12 @@ impl Env {
         let mut child = command.spawn().unwrap();
         drop(spawns);
         if let Some(input) = input {
-            // Dropped at the end of the block, so jaci reads the end of input.
+            // Dropped at the end of the block, so senna reads the end of input.
             let mut stdin = child.stdin.take().unwrap();
             match stdin.write_all(input.as_bytes()) {
-                // jaci may stop before it reads all of its input.
+                // senna may stop before it reads all of its input.
                 Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
-                    panic!("writing jaci's stdin: {error}")
+                    panic!("writing senna's stdin: {error}")
                 }
                 _ => {}
             }
@@ -253,7 +253,7 @@ pub fn content_block(content: &str) -> Block {
 
 /// The banner of `art`, `columns` wide, on a terminal `terminal_width`
 /// columns wide, with the panel [`compose::panel_width`] gives, as
-/// `jaci banner` lays it out.
+/// `senna banner` lays it out.
 #[allow(dead_code)]
 pub fn banner(
     art: &[String],

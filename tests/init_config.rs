@@ -1,11 +1,11 @@
-//! The blocks of the full config `jaci init` writes, made from init's
+//! The blocks of the full config `senna init` writes, made from init's
 //! settings and given `{cpu}` and `{gpu}` values.
 
 mod common;
 
 use common::content_block;
-use jaci::config::{Block, TextBlock};
-use jaci::init::{self, Settings};
+use senna::config::{Block, TextBlock};
+use senna::init::{self, Settings};
 
 const SAME_CHIP: (&str, &str) = ("Apple M3 Max", "Apple M3 Max");
 
@@ -15,7 +15,7 @@ fn full_blocks(settings: &Settings, values: (&str, &str)) -> Vec<Block> {
     init::blocks(settings, || values)
 }
 
-/// The settings of `jaci init` without `-i`, the questions at `declined`
+/// The settings of `senna init` without `-i`, the questions at `declined`
 /// answered no: 0 `{hostname}`, then `{os}`, `{cpu}`, `{gpu}`, `{ram}`,
 /// `{disk}` and `{uptime}`.
 fn declining(declined: &[usize]) -> Settings {

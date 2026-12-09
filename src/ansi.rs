@@ -1,4 +1,4 @@
-//! The escape sequences of jaci's output: the reset, the 24-bit colours, and
+//! The escape sequences of senna's output: the reset, the 24-bit colours, and
 //! text read back as escapes and the characters between them.
 
 use std::fmt::Write as _;

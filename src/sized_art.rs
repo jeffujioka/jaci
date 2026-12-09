@@ -1,4 +1,4 @@
-//! The sized art: the art files `jaci banner` encodes from the saved image,
+//! The sized art: the art files `senna banner` encodes from the saved image,
 //! one per art width, in `<config folder>/sizes/`. The 16 shown most
 //! recently are kept, and a record beside the folder, `sizes.encode`,
 //! holds the `[encode]` settings they were written with.
@@ -38,7 +38,7 @@ impl fmt::Display for SizedArtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "jaci: cannot keep the sized art: {}: {}",
+            "senna: cannot keep the sized art: {}: {}",
             self.path.display(),
             self.source
         )
@@ -120,7 +120,7 @@ where
 }
 
 /// The settings of `encode` that shape a sized art, one `key = value` line
-/// each: all that `jaci encode -w <columns>` reads from `[encode]`.
+/// each: all that `senna encode -w <columns>` reads from `[encode]`.
 fn settings(encode: &Encode) -> String {
     let mut settings = format!(
         "mode = {}\nascii_style = {}\nratio = {}\n",

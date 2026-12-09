@@ -1,11 +1,11 @@
-//! jaci end to end: `jaci init` on an image, then `jaci banner` on a
+//! senna end to end: `senna init` on an image, then `senna banner` on a
 //! pseudo-terminal, both as the built binary with their config folder and
 //! home folder in temporary folders.
 
 mod common;
 
 use common::{Env, in_terminal_sized, plain, read_art, read_cache, stderr};
-use jaci::sysinfo::StaticVariable::{Hostname, User};
+use senna::sysinfo::StaticVariable::{Hostname, User};
 
 /// Wide and high enough for the widest art, 60 columns by 30 rows, beside
 /// the full config's text panel.
@@ -16,7 +16,7 @@ const ROWS: u16 = 50;
 fn banner_works_right_after_init() {
     let env = Env::new();
 
-    let init = env.jaci(&["init", "test_fixtures/4x4.png"]);
+    let init = env.senna(&["init", "test_fixtures/4x4.png"]);
     assert!(init.status.success(), "init: {init:?}");
     assert_eq!(stderr(&init), "");
 

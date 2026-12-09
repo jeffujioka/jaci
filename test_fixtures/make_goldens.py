@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Computes the golden art files of the ascii styles and of the quadrant mode
-for test_fixtures/4x4.png from its pixel table, independently of jaci's
+for test_fixtures/4x4.png from its pixel table, independently of senna's
 renderer. Run from the repository root: python3 test_fixtures/make_goldens.py
 """
 import math

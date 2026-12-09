@@ -2,11 +2,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jaci::config::{
+use senna::config::{
     self, Align, Banner, Block, BlockText, Config, Encode, Style, Text, TextBlock, Valign,
 };
-use jaci::render::{AsciiStyle, Charset, Mode};
-use jaci::template::Segment;
+use senna::render::{AsciiStyle, Charset, Mode};
+use senna::template::Segment;
 use tempfile::TempDir;
 
 const HOME: &str = "/h";
@@ -30,7 +30,7 @@ fn load_error(toml: &str) -> (PathBuf, String) {
 fn xdg_config_home_wins() {
     let folder = config::folder(Some(OsStr::new("/x")), Path::new(HOME));
 
-    assert_eq!(folder, Path::new("/x/jaci"));
+    assert_eq!(folder, Path::new("/x/senna"));
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn home_config_folder_otherwise() {
     for xdg_config_home in [None, Some(OsStr::new(""))] {
         let folder = config::folder(xdg_config_home, Path::new(HOME));
 
-        assert_eq!(folder, Path::new("/h/.config/jaci"), "{xdg_config_home:?}");
+        assert_eq!(folder, Path::new("/h/.config/senna"), "{xdg_config_home:?}");
     }
 }
 
@@ -154,7 +154,7 @@ style = "dim"
 fn syntax_error_names_line() {
     let (path, message) = load_error("[encode]\nwidth = \n");
 
-    let prefix = format!("jaci: config {}: line 2: ", path.display());
+    let prefix = format!("senna: config {}: line 2: ", path.display());
     assert!(message.starts_with(&prefix), "{message}");
 }
 
@@ -165,7 +165,7 @@ fn out_of_range_value_names_key() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: encode.width must be a whole number of at least 1",
+            "senna: config {}: line 2: encode.width must be a whole number of at least 1",
             path.display()
         )
     );
@@ -191,7 +191,7 @@ fn size_limits_default_to_20_and_60() {
 fn minimum_above_maximum_refused() {
     let (path, message) = load_error("[encode]\nmin_width = 30\nmax_width = 25\n");
 
-    let prefix = format!("jaci: config {}: line 2: ", path.display());
+    let prefix = format!("senna: config {}: line 2: ", path.display());
     assert!(message.starts_with(&prefix), "{message}");
     assert!(
         message.contains("encode.min_width (30) must be at most encode.max_width (25)"),
@@ -203,7 +203,7 @@ fn minimum_above_maximum_refused() {
 fn maximum_below_default_minimum_refused() {
     let (path, message) = load_error("[encode]\nmax_width = 10\n");
 
-    let prefix = format!("jaci: config {}: line 2: ", path.display());
+    let prefix = format!("senna: config {}: line 2: ", path.display());
     assert!(message.starts_with(&prefix), "{message}");
     assert!(
         message.contains("encode.min_width (20) must be at most encode.max_width (10)"),
@@ -218,7 +218,7 @@ fn unknown_key_refused() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: unknown key encode.widht",
+            "senna: config {}: line 2: unknown key encode.widht",
             path.display()
         )
     );
@@ -232,7 +232,7 @@ fn block_with_command_and_content_refused() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 1: banner.text.blocks[1] needs exactly one of content and command",
+            "senna: config {}: line 1: banner.text.blocks[1] needs exactly one of content and command",
             path.display()
         )
     );
@@ -245,7 +245,7 @@ fn unclosed_inline_command_refused() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: banner.text.blocks[1].content has an unclosed {{cmd:",
+            "senna: config {}: line 2: banner.text.blocks[1].content has an unclosed {{cmd:",
             path.display()
         )
     );
@@ -261,7 +261,7 @@ fn empty_inline_command_refused() {
         assert_eq!(
             message,
             format!(
-                "jaci: config {}: line 2: banner.text.blocks[1].content has an empty {{cmd:}}",
+                "senna: config {}: line 2: banner.text.blocks[1].content has an empty {{cmd:}}",
                 path.display()
             ),
             "{content:?}"
@@ -279,7 +279,7 @@ fn blank_block_command_refused() {
         assert_eq!(
             message,
             format!(
-                "jaci: config {}: line 2: banner.text.blocks[1].command must be a shell command",
+                "senna: config {}: line 2: banner.text.blocks[1].command must be a shell command",
                 path.display()
             ),
             "{command:?}"
@@ -294,7 +294,7 @@ fn bad_ascii_style_names_key() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: encode.ascii_style must be one of plain, bright, dense, tinted",
+            "senna: config {}: line 2: encode.ascii_style must be one of plain, bright, dense, tinted",
             path.display()
         )
     );
@@ -314,7 +314,7 @@ fn unknown_kind_refused() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: banner.text.blocks[1].kind must be one of text, title, dots",
+            "senna: config {}: line 2: banner.text.blocks[1].kind must be one of text, title, dots",
             path.display()
         )
     );
@@ -328,7 +328,7 @@ fn title_block_with_content_refused() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 3: banner.text.blocks[1].content is not allowed in a title block",
+            "senna: config {}: line 3: banner.text.blocks[1].content is not allowed in a title block",
             path.display()
         )
     );
@@ -341,7 +341,7 @@ fn icons_must_be_true_or_false() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 2: banner.text.icons must be true or false",
+            "senna: config {}: line 2: banner.text.icons must be true or false",
             path.display()
         )
     );
@@ -354,7 +354,7 @@ fn labelled_block_still_needs_text() {
     assert_eq!(
         message,
         format!(
-            "jaci: config {}: line 1: banner.text.blocks[1] needs exactly one of content and command",
+            "senna: config {}: line 1: banner.text.blocks[1] needs exactly one of content and command",
             path.display()
         )
     );

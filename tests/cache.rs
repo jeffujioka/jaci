@@ -4,9 +4,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::read_cache;
-use jaci::cache::{self, Cache};
-use jaci::named::Named;
-use jaci::sysinfo::StaticVariable::{self, Cpu, Gpu, Hostname, Os, User};
+use senna::cache::{self, Cache};
+use senna::named::Named;
+use senna::sysinfo::StaticVariable::{self, Cpu, Gpu, Hostname, Os, User};
 use tempfile::TempDir;
 
 /// A fresh folder (kept alive) and the path of a cache file in it.
@@ -76,7 +76,7 @@ fn damaged_cache_reported() {
     assert_eq!(
         error.to_string(),
         format!(
-            "jaci: cache {} is damaged; run 'jaci cache' to rebuild it",
+            "senna: cache {} is damaged; run 'senna cache' to rebuild it",
             path.display()
         )
     );
@@ -97,7 +97,7 @@ fn other_values_and_keys_are_damaged() {
         let error = cache::read(&path).unwrap_err().to_string();
 
         assert!(
-            error.ends_with(" is damaged; run 'jaci cache' to rebuild it"),
+            error.ends_with(" is damaged; run 'senna cache' to rebuild it"),
             "{error}"
         );
     }

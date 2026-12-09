@@ -1,9 +1,9 @@
 mod common;
 
 use common::banner;
-use jaci::compose::{self, Layout, Pane, Panel};
-use jaci::config::{Align, Encode, Valign};
-use jaci::size::{self, Sizing};
+use senna::compose::{self, Layout, Pane, Panel};
+use senna::config::{Align, Encode, Valign};
+use senna::size::{self, Sizing};
 
 /// The width of every [`art`] row.
 const ART_COLUMNS: usize = 10;
@@ -70,7 +70,7 @@ fn layout_in(columns: usize, rows: usize, text: &[String]) -> Layout {
 }
 
 /// The rows art `columns` wide takes of the scenarios' saved image with
-/// [`limits`], as `jaci encode -w <columns>` sizes it.
+/// [`limits`], as `senna encode -w <columns>` sizes it.
 fn art_rows(columns: usize) -> u32 {
     let encode = limits();
     let image = image::RgbaImage::new(IMAGE.0, IMAGE.1);

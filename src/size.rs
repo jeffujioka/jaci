@@ -85,7 +85,7 @@ impl fmt::Display for TooLarge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "jaci: art of {}×{} cells is too large",
+            "senna: art of {}×{} cells is too large",
             self.columns, self.rows
         )
     }

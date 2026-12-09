@@ -1,4 +1,4 @@
-//! The help output of `jaci`: its texts, its colours and how it wraps at the terminal width.
+//! The help output of `senna`: its texts, its colours and how it wraps at the terminal width.
 
 mod common;
 
@@ -26,7 +26,7 @@ fn has_foreground_colour(text: &str) -> bool {
     })
 }
 
-/// `jaci encode --help` on a terminal `columns` wide with `NO_COLOR` set.
+/// `senna encode --help` on a terminal `columns` wide with `NO_COLOR` set.
 fn encode_help_in_terminal(columns: u16) -> String {
     let env = Env::new();
     let mut command = env.command(&["encode", "--help"]);
@@ -38,7 +38,7 @@ fn encode_help_in_terminal(columns: u16) -> String {
 
 #[test]
 fn piped_help_wraps_at_100_columns() {
-    let output = Env::new().jaci(&["encode", "--help"]);
+    let output = Env::new().senna(&["encode", "--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -71,7 +71,7 @@ fn wide_terminal_help_wraps_at_120_columns() {
 
 #[test]
 fn root_help_lists_short_summaries() {
-    let output = Env::new().jaci(&["--help"]);
+    let output = Env::new().senna(&["--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -85,7 +85,7 @@ fn root_help_lists_short_summaries() {
         ("encode", "Encode an image into an art file"),
         ("cache", "Write the system info cache"),
         ("banner", "Show the art and text panel for the pane"),
-        ("init", "Set jaci up from an image"),
+        ("init", "Set senna up from an image"),
     ] {
         let at = lines
             .iter()
@@ -102,7 +102,7 @@ fn root_help_lists_short_summaries() {
 
 #[test]
 fn command_help_keeps_the_full_text() {
-    let output = Env::new().jaci(&["banner", "--help"]);
+    let output = Env::new().senna(&["banner", "--help"]);
     assert!(output.status.success());
     let text = one_line(&stdout(&output));
 
@@ -117,14 +117,14 @@ fn command_help_keeps_the_full_text() {
 
 #[test]
 fn root_help_closes_with_the_footer() {
-    let output = Env::new().jaci(&["--help"]);
+    let output = Env::new().senna(&["--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
     let last = help.lines().rev().find(|line| !line.trim().is_empty());
     assert_eq!(
         last,
-        Some("Run 'jaci COMMAND --help' for more information on a command."),
+        Some("Run 'senna COMMAND --help' for more information on a command."),
         "{help}"
     );
 }
@@ -192,7 +192,7 @@ fn entries_of<'a>(help: &'a str, names: &[&str]) -> Vec<Vec<&'a str>> {
 
 #[test]
 fn each_render_mode_has_an_entry() {
-    let output = Env::new().jaci(&["encode", "--help"]);
+    let output = Env::new().senna(&["encode", "--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -210,7 +210,7 @@ fn each_render_mode_has_an_entry() {
 
 #[test]
 fn each_ascii_style_has_an_entry() {
-    let output = Env::new().jaci(&["encode", "--help"]);
+    let output = Env::new().senna(&["encode", "--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -219,8 +219,8 @@ fn each_ascii_style_has_an_entry() {
 
 #[test]
 fn init_shows_the_same_value_entries() {
-    let encode = stdout(&Env::new().jaci(&["encode", "--help"]));
-    let init = stdout(&Env::new().jaci(&["init", "--help"]));
+    let encode = stdout(&Env::new().senna(&["encode", "--help"]));
+    let init = stdout(&Env::new().senna(&["init", "--help"]));
     let all: Vec<&str> = RENDER_MODES.into_iter().chain(ASCII_STYLES).collect();
 
     assert_eq!(entries_of(&init, &all), entries_of(&encode, &all));
@@ -229,14 +229,14 @@ fn init_shows_the_same_value_entries() {
 #[test]
 fn dash_h_prints_the_same_page_as_dash_dash_help() {
     for command in ["encode", "init", "banner"] {
-        let short = stdout(&Env::new().jaci(&[command, "-h"]));
-        let long = stdout(&Env::new().jaci(&[command, "--help"]));
+        let short = stdout(&Env::new().senna(&[command, "-h"]));
+        let long = stdout(&Env::new().senna(&[command, "--help"]));
 
         assert!(!short.is_empty(), "`{command} -h` printed nothing");
         assert_eq!(short, long, "`{command}`: -h differs from --help");
     }
 
-    let help = stdout(&Env::new().jaci(&["encode", "-h"]));
+    let help = stdout(&Env::new().senna(&["encode", "-h"]));
     let lines: Vec<&str> = help.lines().collect();
     let options = lines.iter().position(|line| *line == "Options:").unwrap();
     let mut entries = 0;
@@ -283,10 +283,10 @@ fn explanation_lengths(help: &str) -> Vec<(&str, usize)> {
         .collect()
 }
 
-/// Asserts that `jaci <command> --help` has exactly `expected` entries other
+/// Asserts that `senna <command> --help` has exactly `expected` entries other
 /// than `-h, --help`, each holding at least 20 words under its own line.
 fn assert_every_entry_is_explained(command: &str, expected: usize) {
-    let output = Env::new().jaci(&[command, "--help"]);
+    let output = Env::new().senna(&[command, "--help"]);
     assert!(output.status.success());
     let help = stdout(&output);
 
@@ -364,7 +364,7 @@ fn entry_at(help: &str, name: &str) -> usize {
 #[test]
 fn each_ascii_style_shows_its_sample() {
     for command in ["encode", "init"] {
-        let output = Env::new().jaci(&[command, "--help"]);
+        let output = Env::new().senna(&[command, "--help"]);
         assert!(output.status.success());
         let help = stdout(&output);
         assert!(!help.contains('\x1b'), "piped help has escapes\n{help}");
@@ -424,7 +424,7 @@ fn help_samples_are_the_renderer_s_art() {
     let env = Env::new();
     for style in ASCII_STYLES {
         let art = env.home().join(format!("{style}.ansi"));
-        let output = env.jaci(&[
+        let output = env.senna(&[
             "encode",
             "test_fixtures/help-sample.png",
             "-o",

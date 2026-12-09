@@ -1,4 +1,4 @@
-//! The `jaci` command line: its options, its commands and how their errors
+//! The `senna` command line: its options, its commands and how their errors
 //! reach the user.
 
 use std::env;
@@ -32,8 +32,8 @@ use crate::sized_art::{self, SizedArtError};
 use crate::sysinfo::StaticVariable::{self, Cpu, Gpu};
 use crate::text;
 
-/// Follows every error jaci reports.
-const HELP_LINE: &str = "Run 'jaci --help' or 'jaci init --help' for more details.";
+/// Follows every error senna reports.
+const HELP_LINE: &str = "Run 'senna --help' or 'senna init --help' for more details.";
 const SPINNER_FRAMES: [char; 4] = ['|', '/', '-', '\\'];
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 /// A command's own help: its full text, set as `before_help`, takes the place
@@ -56,11 +56,11 @@ const HELP_STYLES: Styles = Styles::styled()
 /// shell-startup banner.
 #[derive(Debug, Parser)]
 #[command(
-    name = "jaci",
+    name = "senna",
     version,
     max_term_width = 120,
     styles = HELP_STYLES,
-    after_help = "Run 'jaci COMMAND --help' for more information on a command."
+    after_help = "Run 'senna COMMAND --help' for more information on a command."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -94,10 +94,10 @@ enum Command {
     )]
     Banner(BannerArgs),
     #[command(
-        about = "Set jaci up from an image",
+        about = "Set senna up from an image",
         disable_help_flag = true,
         help_template = COMMAND_HELP_TEMPLATE,
-        before_help = "Set jaci up: write the config, keep the image as the saved image, \
+        before_help = "Set senna up: write the config, keep the image as the saved image, \
                        encode it into the art file and write the system info cache"
     )]
     Init(InitArgs),
@@ -112,34 +112,34 @@ struct ThoroughHelp {
     help: Option<bool>,
 }
 
-/// `jaci init`'s arguments.
+/// `senna init`'s arguments.
 #[derive(Debug, Args)]
 struct InitArgs {
-    /// The picture to set jaci up with: the path of an image file, which is a grid of pixels, its
-    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; jaci
+    /// The picture to set senna up with: the path of an image file, which is a grid of pixels, its
+    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; senna
     /// tells the format from what is inside the file, not from its name. Leave it out only with
     /// -i, which then asks for the path; with neither, init stops with an error.
     ///
-    /// init turns the image into four files jaci needs, all in the config folder: `jaci` inside
+    /// init turns the image into four files senna needs, all in the config folder: `senna` inside
     /// `$XDG_CONFIG_HOME` when that is set and not empty, else inside `~/.config`. They are the
     /// config file, `config.toml`, which holds your settings, written as `[section].key`, so
     /// `[encode].max_width` is the `max_width` key in the `[encode]` section; the art file,
     /// `art.ansi`, a text file with one line per row of characters, each coloured with ANSI
-    /// escape codes, which are short codes a terminal reads as "switch to this colour" (jaci
+    /// escape codes, which are short codes a terminal reads as "switch to this colour" (senna
     /// uses 24-bit colour, meaning any of about 16 million colours); the saved image, a copy of
     /// your image, a PNG named `image.png`, shrunk to at most 120 pixels wide when it is wider
-    /// (twice `[encode].max_width`, whose default is 60), which `jaci banner` uses to make art
+    /// (twice `[encode].max_width`, whose default is 60), which `senna banner` uses to make art
     /// that fits your terminal; and the system info cache, named `cache`, described next.
     ///
     /// The system info cache holds the values of the system details that the text beside the
     /// art shows and that rarely change, such as the host name, the operating system and the
-    /// processor model. Looking them up can take a few seconds, so jaci finds them once and
+    /// processor model. Looking them up can take a few seconds, so senna finds them once and
     /// keeps them there.
     image: Option<PathBuf>,
     /// Writes a short config file instead of the full one: only the `[banner].image` key, which
     /// names the art file, and one text block showing `Host: {hostname}`. The text panel is the
-    /// text jaci shows beside the art; a text block is one piece of it, set in the
-    /// `[banner.text]` section, and `{hostname}` stands for your machine's name, which jaci
+    /// text senna shows beside the art; a text block is one piece of it, set in the
+    /// `[banner.text]` section, and `{hostname}` stands for your machine's name, which senna
     /// fills in. Pick it to start from the least and add what you want; every other setting then
     /// has its default, including those the art is made with (see -m and --ascii-style). It
     /// cannot be combined with -i, -m or --ascii-style.
@@ -160,7 +160,7 @@ struct InitArgs {
     /// (80 by default).
     ///
     /// Last it asks `Show <variable>? [Y/n]` for each of {hostname}, {os}, {cpu}, {gpu}, {ram},
-    /// {disk} and {uptime}: placeholders that jaci replaces in the text panel with your host
+    /// {disk} and {uptime}: placeholders that senna replaces in the text panel with your host
     /// name, operating system, processor, graphics adapter, memory used, disk space used and
     /// time since boot. Answering no leaves out the text blocks that need it. It cannot be
     /// combined with --minimal.
@@ -169,7 +169,7 @@ struct InitArgs {
     /// The render mode: what the art is drawn with. Pick ascii for ordinary text characters;
     /// pick halfblock, quadrant or braille to show more detail in the same number of columns.
     /// Default: ascii. init writes it as the `mode` key of the config file's `[encode]` section,
-    /// so `jaci encode` and `jaci banner` use it afterwards, and draws the art file with it.
+    /// so `senna encode` and `senna banner` use it afterwards, and draws the art file with it.
     ///
     /// A pixel is one dot of the image, and a cell is one place for a character on the
     /// terminal's grid of text; the entries below say how many pixels each mode shows in one
@@ -184,7 +184,7 @@ struct InitArgs {
     /// readable on a dark terminal. Default: bright.
     ///
     /// init writes it as the `ascii_style` key of the config file's `[encode]` section, so
-    /// `jaci encode` and `jaci banner` use it afterwards, and draws the art file with it. The
+    /// `senna encode` and `senna banner` use it afterwards, and draws the art file with it. The
     /// entries below say what each style does. -i asks for it, when the mode is ascii, unless
     /// you give it here, and --minimal cannot be combined with it.
     #[arg(long, value_name = "STYLE", conflicts_with = "minimal")]
@@ -201,23 +201,23 @@ struct InitArgs {
     help: ThoroughHelp,
 }
 
-/// `jaci banner`'s arguments.
+/// `senna banner`'s arguments.
 #[derive(Debug, Args)]
 struct BannerArgs {
     /// The art file to show: a text file of rows of characters, each coloured with ANSI escape
-    /// codes, which are short codes a terminal reads as "switch to this colour", as `jaci
+    /// codes, which are short codes a terminal reads as "switch to this colour", as `senna
     /// encode` writes it. Give it to show exactly that file instead of the sized art: art that
-    /// jaci makes for your terminal from the saved image, the copy of your image that `jaci
-    /// init` and `jaci encode` keep.
+    /// senna makes for your terminal from the saved image, the copy of your image that `senna
+    /// init` and `senna encode` keep.
     ///
-    /// The config folder is where jaci keeps its files: `jaci` inside `$XDG_CONFIG_HOME` when
+    /// The config folder is where senna keeps its files: `senna` inside `$XDG_CONFIG_HOME` when
     /// that is set and not empty, else inside `~/.config`. In it are the config file,
     /// `config.toml`, whose settings are written as `[section].key`, so `[banner].image` is the
     /// `image` key in the `[banner]` section; the saved image, `image.png`; and the folder
     /// `sizes`, where the sized art is kept, the 16 shown most recently; the folder is created
     /// only when first needed.
     ///
-    /// Default: the sized art when there is a saved image and jaci can read the size of your
+    /// Default: the sized art when there is a saved image and senna can read the size of your
     /// terminal, else the file `[banner].image` names, else `art.ansi` in the config folder,
     /// which must exist. The sized art is made for the pane, the part of your terminal window
     /// that the banner is printed in, the whole window or a split of it. The text panel is the
@@ -228,55 +228,55 @@ struct BannerArgs {
     /// beside it, the text panel below the art, the art alone, or the text panel alone.
     ///
     /// When the output is not a terminal, as when it is piped to another command or written to
-    /// a file, `jaci banner` does nothing at all, the cache refresh included.
+    /// a file, `senna banner` does nothing at all, the cache refresh included.
     art: Option<PathBuf>,
-    /// Writes the system info cache before showing the banner, as `jaci cache` does. The cache
+    /// Writes the system info cache before showing the banner, as `senna cache` does. The cache
     /// is the file `cache` in the config folder: the values of the system details that the text
     /// panel shows and that rarely change, such as the host name, the operating system and the
-    /// processor model, which jaci looks up once, because that can take a few seconds, instead
+    /// processor model, which senna looks up once, because that can take a few seconds, instead
     /// of at every banner. Pick it after something it holds has changed, so the banner shows the
     /// new values.
     ///
     /// Without it, the banner uses the values already in the cache. With it, a missing cache is
     /// created too, and only the details that your text blocks use are written. When the output
-    /// is not a terminal, `jaci banner` does nothing at all, so it refreshes nothing either.
+    /// is not a terminal, `senna banner` does nothing at all, so it refreshes nothing either.
     #[arg(long)]
     refresh_cache: bool,
     #[command(flatten)]
     help: ThoroughHelp,
 }
 
-/// `jaci encode`'s arguments, each `None` or `false` when not given.
+/// `senna encode`'s arguments, each `None` or `false` when not given.
 #[derive(Debug, Args)]
 struct EncodeArgs {
     /// The picture to turn into art: the path of an image file, which is a grid of pixels, its
-    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; jaci
+    /// coloured dots. PNG, JPEG, WebP, BMP, GIF (only its first frame) and TIFF files work; senna
     /// tells the format from what is inside the file, not from its name. Parts of the image that
     /// are fully transparent stay empty in the art.
     ///
     /// The art is written to an art file: a text file with one line per row of characters, each
     /// coloured with ANSI escape codes, which are short codes a terminal reads as "switch to
-    /// this colour". jaci uses 24-bit colour, meaning any of about 16 million colours, and
+    /// this colour". senna uses 24-bit colour, meaning any of about 16 million colours, and
     /// shrinks or enlarges the image's grid of pixels to the size of the art.
     image: PathBuf,
     /// The art file to write; folders missing from its path are created, and an existing file
     /// is replaced. Pick it to put the art where you want it, for example to share it or to
-    /// try settings without touching your banner. Without -o, jaci writes the art where your
+    /// try settings without touching your banner. Without -o, senna writes the art where your
     /// banner reads it, as the next paragraphs explain.
     ///
-    /// The config folder is where jaci keeps its files: `jaci` inside `$XDG_CONFIG_HOME` when
+    /// The config folder is where senna keeps its files: `senna` inside `$XDG_CONFIG_HOME` when
     /// that is set, else inside `~/.config`; an empty `$XDG_CONFIG_HOME` counts as not set. In
     /// it, the config file, `config.toml`, holds your settings, each written as
     /// `[section].key`, so `[encode].width` is the `width` key in the `[encode]` section.
     /// Default: the file that `[banner].image` names in the config file, else `art.ansi` in the
     /// config folder.
     ///
-    /// With -o, jaci writes only that file and leaves the saved image and the sized art alone.
-    /// Without it, jaci also keeps your image as the saved image and deletes the sized art. The
+    /// With -o, senna writes only that file and leaves the saved image and the sized art alone.
+    /// Without it, senna also keeps your image as the saved image and deletes the sized art. The
     /// saved image is a copy of your image, a PNG named `image.png` in the config folder, shrunk
     /// to at most 120 pixels wide when it is wider (twice `[encode].max_width`, whose default
-    /// is 60). The sized art is the set of art files, one for each width, that `jaci banner`
-    /// makes from the saved image; deleting it makes `jaci banner` write them again from the
+    /// is 60). The sized art is the set of art files, one for each width, that `senna banner`
+    /// makes from the saved image; deleting it makes `senna banner` write them again from the
     /// new image.
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
@@ -340,15 +340,15 @@ struct EncodeArgs {
     /// large. Off by default; it wins over --auto, --width, --scale and the config file's width.
     #[arg(long)]
     full: bool,
-    /// Makes the art as wide as the terminal jaci runs in, so it fills the window or its split.
-    /// jaci measures the terminal its output goes to, else the one its error output goes to,
+    /// Makes the art as wide as the terminal senna runs in, so it fills the window or its split.
+    /// senna measures the terminal its output goes to, else the one its error output goes to,
     /// else the one its input comes from; if none of them is a terminal, it stops with an error.
     ///
     /// Off by default. It wins over --width, --scale and the config file's width, but --full
     /// wins over it.
     #[arg(long)]
     auto: bool,
-    /// How wide one character is compared with how tall it is, as a number above 0. jaci needs
+    /// How wide one character is compared with how tall it is, as a number above 0. senna needs
     /// it to choose the number of rows: rows = columns × image height ÷ image width × ratio,
     /// rounded to whole rows, at least 1, so the art keeps the image's proportions.
     ///
@@ -478,7 +478,7 @@ fn parse_charset(text: &str) -> Result<Charset, String> {
     Charset::new(text).ok_or_else(|| "must be text of at least one character".to_owned())
 }
 
-/// An error jaci reports: its message, then the help line, on stderr and
+/// An error senna reports: its message, then the help line, on stderr and
 /// exit 1.
 #[derive(Debug)]
 enum CliError {
@@ -508,31 +508,31 @@ enum CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoHome => f.write_str("jaci: cannot find the home folder; set HOME"),
+            Self::NoHome => f.write_str("senna: cannot find the home folder; set HOME"),
             Self::Config(error) => error.fmt(f),
-            Self::NoTerminal => f.write_str("jaci: --auto needs a terminal to measure"),
+            Self::NoTerminal => f.write_str("senna: --auto needs a terminal to measure"),
             Self::Image(error) => error.fmt(f),
             Self::Size(error) => error.fmt(f),
             Self::Write { path, source } => {
                 write!(
                     f,
-                    "jaci: cannot write art file {}: {source}",
+                    "senna: cannot write art file {}: {source}",
                     path.display()
                 )
             }
             Self::Cache(error) => error.fmt(f),
             Self::SizedArt(error) => error.fmt(f),
             Self::Art(error) => error.fmt(f),
-            Self::Print(source) => write!(f, "jaci: cannot print the banner: {source}"),
+            Self::Print(source) => write!(f, "senna: cannot print the banner: {source}"),
             Self::Init(error) => error.fmt(f),
             Self::SavedImage(error) => error.fmt(f),
             Self::FirstTime => f.write_str(
-                "First time? Welcome! jaci needs a quick setup — run 'jaci init' and you're good to go.",
+                "First time? Welcome! senna needs a quick setup — run 'senna init' and you're good to go.",
             ),
             Self::NoArt => f.write_str(
-                "Your banner needs an image! Run 'jaci encode <image>' to turn one into terminal art.",
+                "Your banner needs an image! Run 'senna encode <image>' to turn one into terminal art.",
             ),
-            Self::NoCache => f.write_str("Almost there! Run 'jaci cache' to finish setting up."),
+            Self::NoCache => f.write_str("Almost there! Run 'senna cache' to finish setting up."),
         }
     }
 }
@@ -602,8 +602,8 @@ impl From<SizedArtError> for CliError {
     }
 }
 
-/// Runs jaci with the process's arguments and environment. A usage error
-/// exits 2 through clap; an error jaci reports prints its message and the
+/// Runs senna with the process's arguments and environment. A usage error
+/// exits 2 through clap; an error senna reports prints its message and the
 /// help line on stderr and exits 1.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -637,9 +637,9 @@ fn run(cli: Cli) -> Result<(), CliError> {
     }
 }
 
-/// Sets jaci up: asks what it has to on stdout and stdin, reading the image
+/// Sets senna up: asks what it has to on stdout and stdin, reading the image
 /// as soon as its path is known, fits it with the settings the config will
-/// hold, then writes the config, the art file encoded as `jaci encode`
+/// hold, then writes the config, the art file encoded as `senna encode`
 /// encodes with the written config, the saved image and the cache.
 fn init(args: InitArgs, folder: &Path, home: &Path) -> Result<(), CliError> {
     // Options that disagree stop init before it asks anything (D3).
@@ -744,7 +744,7 @@ fn banner(args: &BannerArgs, config: &Config, folder: &Path) -> Result<(), CliEr
         return Err(CliError::NoCache);
     }
     let text = &config.banner.text;
-    // The terminal jaci runs in: stdout, which the check above found to be
+    // The terminal senna runs in: stdout, which the check above found to be
     // one. A size that cannot be read, or reads 0 columns or 0 rows, leaves
     // no pane.
     let size = terminal_size::terminal_size()
@@ -812,7 +812,7 @@ fn banner(args: &BannerArgs, config: &Config, folder: &Path) -> Result<(), CliEr
 }
 
 /// The sized art `columns` wide in `folder`, written when missing from the
-/// saved image as `jaci encode -w <columns>` writes it with `config`'s
+/// saved image as `senna encode -w <columns>` writes it with `config`'s
 /// `[encode]` settings.
 fn sized(config: &Config, folder: &Path, columns: usize) -> Result<Art, CliError> {
     let encode = &config.encode;
@@ -839,7 +839,7 @@ fn sized(config: &Config, folder: &Path, columns: usize) -> Result<Art, CliError
 /// options leave out. Without `-o` it also writes the saved image in
 /// `folder`.
 fn encode(args: &EncodeArgs, config: &Config, folder: &Path) -> Result<(), CliError> {
-    // The terminal jaci runs in: stdout, else stderr, else stdin (D32).
+    // The terminal senna runs in: stdout, else stderr, else stdin (D32).
     let auto = if args.auto {
         let (columns, _rows) = terminal_size::terminal_size().ok_or(CliError::NoTerminal)?;
         Some(columns.0)

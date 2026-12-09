@@ -1,11 +1,11 @@
 [package]
-name = "jaci"
+name = "senna"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 description = "Encode images into 24-bit colour ANSI art and show them as a shell-startup banner"
 license = "MIT"
-repository = "https://github.com/jeffujioka/jaci"
+repository = "https://github.com/jeffujioka/senna"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
@@ -19,6 +19,6 @@ unicode-width = "0.2.3"
 [dev-dependencies]
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
-# jaci runs at every shell start: a stripped binary is smaller to load.
+# senna runs at every shell start: a stripped binary is smaller to load.
 [profile.release]
 strip = true

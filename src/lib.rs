@@ -1,4 +1,4 @@
-//! jaci encodes images into 24-bit colour ANSI art files and shows them as a
+//! senna encodes images into 24-bit colour ANSI art files and shows them as a
 //! shell-startup banner beside a text panel.
 
 mod ansi;

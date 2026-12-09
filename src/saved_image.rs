@@ -1,4 +1,4 @@
-//! The saved image: the image `jaci init` and `jaci encode` read, kept in the
+//! The saved image: the image `senna init` and `senna encode` read, kept in the
 //! config folder as a PNG no wider than the banner's widest art needs, and
 //! the sized art encoded from it, which a new saved image makes stale.
 
@@ -30,7 +30,7 @@ impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "jaci: cannot save the image: {}: {}",
+            "senna: cannot save the image: {}: {}",
             self.path.display(),
             self.source
         )
