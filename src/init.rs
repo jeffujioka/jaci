@@ -243,11 +243,15 @@ pub enum InitError {
 impl fmt::Display for InitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoImage => {
-                f.write_str("Which image should senna use? Run 'senna init <image>' to get started.")
-            }
+            Self::NoImage => f.write_str(
+                "Which image should senna use? Run 'senna init <image>' to get started.",
+            ),
             Self::Cancelled { path } => {
-                write!(f, "senna: init cancelled; {} left unchanged", path.display())
+                write!(
+                    f,
+                    "senna: init cancelled; {} left unchanged",
+                    path.display()
+                )
             }
             Self::InvalidMode(answer) => write!(f, "senna: '{answer}' is not a valid render mode"),
             Self::InvalidStyle(answer) => write!(f, "senna: '{answer}' is not a valid ascii style"),

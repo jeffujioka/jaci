@@ -58,7 +58,11 @@ impl fmt::Display for ArtFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => {
-                write!(f, "senna: cannot read art file {}: {source}", path.display())
+                write!(
+                    f,
+                    "senna: cannot read art file {}: {source}",
+                    path.display()
+                )
             }
             Self::Empty { path } => write!(f, "senna: art file {} is empty", path.display()),
             Self::UnevenRows {

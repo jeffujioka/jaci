@@ -240,7 +240,10 @@ fn cache_missing() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
+    assert_setup_message(
+        &run,
+        "Almost there! Run 'senna cache' to finish setting up.",
+    );
 }
 
 #[test]
@@ -249,7 +252,10 @@ fn used_static_variable_missing_from_cache() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
+    assert_setup_message(
+        &run,
+        "Almost there! Run 'senna cache' to finish setting up.",
+    );
 }
 
 #[test]
@@ -344,7 +350,10 @@ fn title_needs_its_variables_in_cache() {
 
     let run = env.banner(&["banner"]);
 
-    assert_setup_message(&run, "Almost there! Run 'senna cache' to finish setting up.");
+    assert_setup_message(
+        &run,
+        "Almost there! Run 'senna cache' to finish setting up.",
+    );
 }
 
 #[test]

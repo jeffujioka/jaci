@@ -286,7 +286,11 @@ impl fmt::Display for ConfigError {
                 path,
                 line,
                 problem,
-            } => write!(f, "senna: config {}: line {line}: {problem}", path.display()),
+            } => write!(
+                f,
+                "senna: config {}: line {line}: {problem}",
+                path.display()
+            ),
         }
     }
 }
