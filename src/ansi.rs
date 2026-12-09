@@ -18,7 +18,7 @@ const ESC_BYTE: u8 = ESC.as_bytes()[0];
 /// The start of a CSI sequence: ESC and `[`.
 const CSI: &str = "\x1b[";
 /// The second bytes of the control strings: OSC, DCS, SOS, PM and APC.
-const STRING_STARTS: [u8; 5] = [b']', b'P', b'X', b'^', b'_'];
+const STRING_STARTS: [u8; 5] = *b"]PX^_";
 /// The string terminator, which ends a control string: ESC and `\`.
 const ST: &str = "\x1b\\";
 /// The bell, which also ends a control string.

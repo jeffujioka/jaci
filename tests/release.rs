@@ -56,10 +56,70 @@ fn cargo_install_gives_senna_binary() {
 }
 
 #[test]
+fn ci_checks_every_push_and_pull_request() {
+    let workflow = workflow("ci.yml");
+
+    let trigger = &workflow["on"];
+    assert_eq!(keys(trigger), ["push", "pull_request"]);
+    assert_eq!(
+        keys(&trigger["push"]),
+        ["branches"],
+        "a push of branches alone"
+    );
+    assert_eq!(strings(&trigger["push"]["branches"]), ["main"]);
+    assert!(
+        trigger["pull_request"].is_null(),
+        "every pull request, whatever its branch"
+    );
+
+    let jobs = workflow["jobs"].as_hash().unwrap();
+    assert_eq!(jobs.len(), 1, "one job checks every change");
+    let check = jobs.values().next().unwrap();
+    assert_eq!(check["runs-on"].as_str(), Some("${{ matrix.runner }}"));
+    let runners = strings(&check["strategy"]["matrix"]["runner"]);
+    assert_eq!(runners, ["ubuntu-latest", "macos-14"]);
+
+    for runner in runners {
+        let mut entry = yaml_rust2::yaml::Hash::new();
+        entry.insert(Yaml::from_str("runner"), Yaml::from_str(runner));
+        let entry = Yaml::Hash(entry);
+        let configs = steps(check, &entry);
+        let steps = commands(check, &entry);
+        let step = |wanted: &str| {
+            steps
+                .iter()
+                .position(|step| step == wanted)
+                .unwrap_or_else(|| panic!("{runner}: {wanted} in {steps:#?}"))
+        };
+
+        let checkout = step("actions/checkout@v4");
+        let toolchain = step("dtolnay/rust-toolchain@stable");
+        assert_eq!(
+            configs[toolchain]["with"]["components"].as_str(),
+            Some("rustfmt, clippy"),
+            "{runner}: the toolchain has rustfmt and clippy"
+        );
+        let formatted = step("cargo fmt --check");
+        let linted = step("cargo clippy --all-targets --locked -- -D warnings");
+        let tested = step("cargo test --locked");
+        assert!(
+            checkout < toolchain && toolchain < formatted.min(linted).min(tested),
+            "{runner}: the checks run on the checked-out code with the toolchain"
+        );
+        // A failed check fails the job, so none of them may be let off.
+        for checked in [formatted, linted, tested] {
+            assert!(
+                configs[checked]["continue-on-error"].is_badvalue(),
+                "{runner}: {} fails the check",
+                steps[checked]
+            );
+        }
+    }
+}
+
+#[test]
 fn tagged_release_builds_three_targets() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
-    let source = fs::read_to_string(&path).unwrap();
-    let workflow = YamlLoader::load_from_str(&source).unwrap().remove(0);
+    let workflow = workflow("release.yml");
 
     let trigger = &workflow["on"];
     assert_eq!(keys(trigger), ["push"], "the workflow runs on push alone");
@@ -235,6 +295,15 @@ fn tagged_release_builds_three_targets() {
             "{target}: step order"
         );
     }
+}
+
+/// The workflow `.github/workflows/<file>`, parsed.
+fn workflow(file: &str) -> Yaml {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".github/workflows")
+        .join(file);
+    let source = fs::read_to_string(&path).unwrap();
+    YamlLoader::load_from_str(&source).unwrap().remove(0)
 }
 
 /// The steps of `job` the matrix `entry` runs, in order, leaving out those
