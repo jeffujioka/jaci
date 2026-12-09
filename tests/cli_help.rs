@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{Env, in_terminal_sized, one_line, stdout};
+use std::fs;
+
+use common::{Env, in_terminal_sized, one_line, plain, stdout};
 
 /// The longest line of `text`, in characters.
 fn longest_line(text: &str) -> usize {
@@ -315,4 +317,130 @@ fn every_init_option_is_explained() {
 fn every_banner_option_is_explained() {
     // [ART] and --refresh-cache.
     assert_every_entry_is_explained("banner", 2);
+}
+
+/// The narrowest help that shows the ascii style samples: their 80 columns
+/// and the 13 columns that indent them, those of the lines under a value's
+/// entry and one more.
+const SAMPLE_HELP_WIDTH: u16 = 93;
+/// The indent of the samples' lines in the help.
+const SAMPLE_INDENT: &str = "             ";
+
+/// The sample file of the ascii style `style`.
+fn sample_path(style: &str) -> String {
+    format!(
+        "{}/src/help_samples/{style}.ansi",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+/// Where the sample of `style` starts in `help` shown without colour, from
+/// line `from` on: the index of the line that holds its first line, when
+/// every line of it follows in order under the sample indent. Without
+/// colour, the tinted sample reads as the bright one.
+fn sample_at(help: &str, style: &str, from: usize) -> Option<usize> {
+    let sample = plain(&fs::read_to_string(sample_path(style)).unwrap());
+    let sample: Vec<String> = sample
+        .lines()
+        .map(|line| format!("{SAMPLE_INDENT}{line}").trim_end().to_owned())
+        .collect();
+    let lines: Vec<&str> = help.lines().map(str::trim_end).collect();
+    (from..lines.len()).find(|&at| {
+        lines.len() - at >= sample.len()
+            && sample
+                .iter()
+                .zip(&lines[at..])
+                .all(|(want, line)| want == line)
+    })
+}
+
+/// The index of the line that starts the entry of `name` in `help`.
+fn entry_at(help: &str, name: &str) -> usize {
+    help.lines()
+        .position(|line| starts_entry(line, name))
+        .unwrap()
+}
+
+#[test]
+fn each_ascii_style_shows_its_sample() {
+    for command in ["encode", "init"] {
+        let output = Env::new().jaci(&[command, "--help"]);
+        assert!(output.status.success());
+        let help = stdout(&output);
+        assert!(!help.contains('\x1b'), "piped help has escapes\n{help}");
+
+        for (at, style) in ASCII_STYLES.iter().enumerate() {
+            let entry = entry_at(&help, style);
+            let sample = sample_at(&help, style, entry)
+                .unwrap_or_else(|| panic!("`{command}`: no {style} sample\n{help}"));
+            if let Some(next) = ASCII_STYLES.get(at + 1) {
+                assert!(sample < entry_at(&help, next), "`{command}`: {style}");
+            }
+        }
+    }
+}
+
+#[test]
+fn help_narrower_than_the_samples_leaves_them_out() {
+    for (columns, shown) in [(SAMPLE_HELP_WIDTH - 1, false), (SAMPLE_HELP_WIDTH, true)] {
+        let env = Env::new();
+        let mut command = env.command(&["encode", "--help"]);
+        command.env("NO_COLOR", "1");
+        let run = in_terminal_sized(command, columns, 40);
+        assert!(run.status.success(), "{run:?}");
+
+        for style in ASCII_STYLES {
+            assert_eq!(
+                sample_at(&run.stdout, style, 0).is_some(),
+                shown,
+                "{style} at {columns} columns\n{}",
+                run.stdout
+            );
+        }
+    }
+}
+
+#[test]
+fn coloured_help_shows_the_samples_in_colour() {
+    let env = Env::new();
+    let mut command = env.command(&["encode", "--help"]);
+    command.env("TERM", "xterm-256color");
+    let run = in_terminal_sized(command, 100, 40);
+    assert!(run.status.success(), "{run:?}");
+
+    for style in ASCII_STYLES {
+        let sample = fs::read_to_string(sample_path(style)).unwrap();
+        for line in sample.lines() {
+            assert!(
+                run.stdout.contains(&format!("{SAMPLE_INDENT}{line}")),
+                "{style}: {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn help_samples_are_the_renderer_s_art() {
+    let env = Env::new();
+    for style in ASCII_STYLES {
+        let art = env.home().join(format!("{style}.ansi"));
+        let output = env.jaci(&[
+            "encode",
+            "test_fixtures/help-sample.png",
+            "-o",
+            art.to_str().unwrap(),
+            "-m",
+            "ascii",
+            "--ascii-style",
+            style,
+            "-w",
+            "80",
+        ]);
+        assert!(output.status.success(), "{output:?}");
+
+        assert!(
+            fs::read_to_string(&art).unwrap() == fs::read_to_string(sample_path(style)).unwrap(),
+            "src/help_samples/{style}.ansi is stale: run sh test_fixtures/make_help_samples.sh"
+        );
+    }
 }

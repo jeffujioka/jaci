@@ -40,6 +40,10 @@ const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 /// of the one-line `about` the command list shows.
 const COMMAND_HELP_TEMPLATE: &str =
     "{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}";
+/// The narrowest help that shows the ascii style samples, each style's art
+/// of `src/help_samples`: their 80 columns, the 12 columns that indent the
+/// lines under a value's entry and the space before each art line.
+const SAMPLE_HELP_WIDTH: usize = 93;
 /// The help's colours, Docker's scheme: bold headings, commands and options
 /// in bold cyan, placeholders in green.
 const HELP_STYLES: Styles = Styles::styled()
@@ -406,33 +410,59 @@ impl ValueEnum for AsciiStyle {
     }
 
     fn to_possible_value(&self) -> Option<PossibleValue> {
-        let help = match self {
-            Self::Plain => {
+        let (help, sample) = match self {
+            Self::Plain => (
                 "The character is picked by the pixel's brightness and drawn in the \
                  pixel's own colour, with no change to the image's contrast or \
                  brightness. Dark parts of the image can therefore be hard to see on a \
-                 dark terminal."
-            }
-            Self::Bright => {
+                 dark terminal.",
+                include_str!("help_samples/plain.ansi"),
+            ),
+            Self::Bright => (
                 "Stretches the contrast of the image between its darkest and brightest \
                  parts, leaving out the darkest and brightest 2 % of the pixels (the \
                  2nd and 98th percentile), and lifts each character in brightness. \
-                 Each character keeps the colour of its pixel."
-            }
-            Self::Dense => {
+                 Each character keeps the colour of its pixel.",
+                include_str!("help_samples/bright.ansi"),
+            ),
+            Self::Dense => (
                 "As bright, but picks each character from a set of 70 characters \
                  instead of 10, so the steps between light and dark are finer and the \
-                 shading is smoother. --charset replaces the set."
-            }
-            Self::Tinted => {
+                 shading is smoother. --charset replaces the set.",
+                include_str!("help_samples/dense.ansi"),
+            ),
+            Self::Tinted => (
                 "As bright, but the cell behind each character is filled with a dim \
                  background: the colour of its pixel at 40 % of its strength. The \
                  characters themselves are drawn as in bright, on top of that \
-                 background."
-            }
+                 background.",
+                include_str!("help_samples/tinted.ansi"),
+            ),
         };
+        // Art lines cannot wrap: a narrower help leaves the sample out.
+        let mut help = help.to_owned();
+        if help_width() >= SAMPLE_HELP_WIDTH {
+            help.push('\n');
+            // clap's wrap_help counts a newline that stands alone between two
+            // escapes as part of the line before it, so the art's lines would
+            // add up and wrap; a space right after each newline starts a new
+            // line for it, and indents the art one column more.
+            for line in sample.lines() {
+                help.push_str("\n ");
+                help.push_str(line);
+            }
+        }
         Some(PossibleValue::new(self.name()).help(help))
     }
+}
+
+/// The width clap wraps the help at, below its `max_term_width`: the
+/// terminal's, else `COLUMNS`, else 100, as clap's `wrap_help` finds it.
+fn help_width() -> usize {
+    terminal_size::terminal_size()
+        .map(|(width, _)| usize::from(width.0))
+        .or_else(|| env::var("COLUMNS").ok()?.parse().ok())
+        .unwrap_or(100)
 }
 
 /// A finite number above 0.
