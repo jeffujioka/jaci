@@ -1,0 +1,104 @@
+# Senna
+
+Turn any image into 24-bit colour ANSI art and show it, next to your system info, every time a
+shell starts.
+
+![senna banner in a 120-column terminal](docs/images/banner-120.png)
+
+The art above is `senna banner` as it runs in my own terminal: an image turned into coloured ASCII
+(`ascii` mode, `tinted` style) beside a text panel with the user and host, OS, chip, memory and disk
+meters, uptime, date and time, and a row of dots, one for each colour of the art.
+
+The banner fits the pane it is printed in. In a narrower pane, such as a split, senna picks a
+smaller art and re-lays the text panel to match:
+
+![senna banner in a 60-column pane](docs/images/banner-60.png)
+
+The icons come from a [Nerd Font](https://www.nerdfonts.com/); turn them off with
+`icons = false` if your terminal font has none.
+
+## Install
+
+From source, with Rust 1.87 or newer:
+
+```sh
+cargo install --git https://github.com/jeffujioka/senna
+```
+
+or from a clone:
+
+```sh
+git clone https://github.com/jeffujioka/senna
+cd senna
+cargo install --path .
+```
+
+Tagged releases also ship `senna-<tag>-<target>.tar.gz` archives for `aarch64-apple-darwin`,
+`x86_64-apple-darwin` and `x86_64-unknown-linux-gnu`.
+
+## Quick start
+
+```sh
+senna init path/to/image.png   # write the config, the art and the system info cache
+senna banner                   # show it
+```
+
+`senna init` accepts PNG, JPEG, WebP, BMP, GIF (first frame) and TIFF files. Add `-i` to be asked
+about the render mode, the ascii style, the width and which system details to show, `--minimal` to
+start from a short config, and `-f` to overwrite an existing setup.
+
+To show the banner at the start of every interactive shell, add this to `~/.zshrc` or `~/.bashrc`:
+
+```sh
+command -v senna &>/dev/null && senna banner
+```
+
+`senna banner` prints nothing when its output is not a terminal, so scripts and pipes are not
+affected.
+
+## Commands
+
+- `senna init [IMAGE]`: set senna up from an image.
+- `senna encode [IMAGE]`: encode an image into an art file, to try settings without touching your
+  banner (`-o <file>`).
+- `senna banner [ART]`: show the art and the text panel, sized for the pane.
+- `senna cache`: refresh the system info cache (`senna banner --refresh-cache` does the same
+  before showing the banner).
+
+Run `senna <command> --help` for every option.
+
+## Render modes
+
+`-m, --mode` on `init` and `encode`, or `mode` under `[encode]` in the config:
+
+- `ascii`: one pixel per character, picked by brightness. `--ascii-style` is one of `plain`,
+  `bright`, `dense` or `tinted`.
+- `halfblock`: two pixels per cell, stacked.
+- `quadrant`: 2×2 pixels per cell.
+- `braille`: 2×4 pixels per cell.
+
+## Configuration
+
+Everything lives in `$XDG_CONFIG_HOME/senna`, or `~/.config/senna` when that is not set:
+
+- `config.toml`: your settings. Every key is optional and commented in the file `senna init` writes.
+- `art.ansi`: the encoded art.
+- `image.png`: a copy of your image, which the banner resizes to fit each pane.
+- `cache`: the system details that rarely change (host, OS, processor), looked up once.
+- `sizes/`: the sized art of the 16 most recently used pane sizes.
+
+The text panel is a list of blocks in `[[banner.text.blocks]]`. A block takes a `label`, an `icon`
+and either `content`, with variables such as `{hostname}`, `{os}`, `{cpu}`, `{gpu}`, `{ram_meter}`,
+`{disk_meter}`, `{uptime}`, `{date}` and `{time}` and `{cmd:...}` for the output of a command, or a
+`command` run through `sh -c` with a 3-second limit:
+
+```toml
+[[banner.text.blocks]]
+label = "day"
+command = "date '+%A, %d %B'"
+color = "#87AFFF"
+```
+
+## License
+
+[MIT](LICENSE)
