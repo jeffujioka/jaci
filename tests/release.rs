@@ -595,6 +595,67 @@ fn linux_builds_ship_deb_packages() {
     );
 }
 
+#[test]
+fn formula_names_each_archive_with_its_checksum() {
+    let sums = TempDir::new().unwrap();
+    let checksum = |index: usize| format!("{index}").repeat(64);
+    for (index, target) in RELEASE_TARGETS.iter().enumerate() {
+        let archive = format!("senna-v1.2.3-{target}.tar.gz");
+        fs::write(
+            sums.path().join(format!("{archive}.sha256")),
+            format!("{}  {archive}\n", checksum(index)),
+        )
+        .unwrap();
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/homebrew-formula.sh");
+    let render = || {
+        Command::new(&script)
+            .arg("v1.2.3")
+            .arg(sums.path())
+            .output()
+            .unwrap()
+    };
+
+    let rendered = render();
+    assert!(
+        rendered.status.success(),
+        "the script failed: {}",
+        String::from_utf8_lossy(&rendered.stderr)
+    );
+    let formula = String::from_utf8(rendered.stdout).unwrap();
+    let lines: Vec<&str> = formula.lines().map(str::trim).collect();
+    assert!(lines.contains(&"version \"1.2.3\""), "{formula}");
+    for (index, target) in RELEASE_TARGETS.iter().enumerate() {
+        let url = format!(
+            "url \"https://github.com/jeffujioka/senna/releases/download/v1.2.3/senna-v1.2.3-{target}.tar.gz\""
+        );
+        let at = lines
+            .iter()
+            .position(|line| *line == url)
+            .unwrap_or_else(|| panic!("{target}: its archive's URL in {formula}"));
+        assert_eq!(
+            lines.get(at + 1).copied(),
+            Some(format!("sha256 \"{}\"", checksum(index)).as_str()),
+            "{target}: its checksum after its URL"
+        );
+    }
+    assert!(lines.contains(&"bin.install \"senna\""), "{formula}");
+    assert!(
+        lines.contains(&"assert_match version.to_s, shell_output(\"#{bin}/senna --version\")"),
+        "{formula}"
+    );
+
+    // A missing checksum stops the formula.
+    fs::remove_file(
+        sums.path()
+            .join("senna-v1.2.3-x86_64-apple-darwin.tar.gz.sha256"),
+    )
+    .unwrap();
+    let missing = render();
+    assert!(!missing.status.success(), "a missing checksum fails");
+    assert!(!missing.stderr.is_empty(), "with a message");
+}
+
 /// The workflow `.github/workflows/<file>`, parsed.
 fn workflow(file: &str) -> Yaml {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
