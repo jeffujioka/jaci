@@ -1,5 +1,18 @@
 # Senna
 
+This project is a tribute to Ayrton Senna, the greatest Formula 1 driver of all time in my eyes and
+my biggest idol, as he is for so many Brazilians.
+
+Ayrton Senna was born in São Paulo in 1960. He won three world championships with McLaren, in 1988,
+1990 and 1991, with 41 Grand Prix wins and 65 pole positions, and he won the Monaco Grand Prix six
+times. He raced with the colours of Brazil on his helmet and often celebrated with the flag in his
+hand. He died at Imola on 1 May 1994, aged 34. His legacy goes beyond the track: the Instituto
+Ayrton Senna, founded that same year by his sister Viviane, works for public education and has
+reached students in more than 3,000 Brazilian municipalities, and in 2023 Brazil named him patron of
+Brazilian sport.
+
+Obrigado, Ayrton.
+
 Turn any image into 24-bit colour ANSI art and show it, next to your system info, every time a
 shell starts.
 
