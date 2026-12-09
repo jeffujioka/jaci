@@ -297,6 +297,72 @@ fn tagged_release_builds_three_targets() {
     }
 }
 
+#[test]
+fn tag_must_match_crate_version() {
+    let workflow = workflow("release.yml");
+    let jobs = workflow["jobs"].as_hash().unwrap();
+    let (_, build) = jobs
+        .iter()
+        .find(|(_, job)| !job["strategy"]["matrix"].is_badvalue())
+        .expect("a job with a build matrix");
+    let draft = &workflow["jobs"][build["needs"].as_str().expect("the build needs a job")];
+    let configs = steps(draft, &Yaml::Null);
+    let steps = commands(draft, &Yaml::Null);
+    let step = |wanted: &dyn Fn(&str) -> bool, what: &str| {
+        steps
+            .iter()
+            .position(|step| wanted(step))
+            .unwrap_or_else(|| panic!("{what} in {steps:#?}"))
+    };
+    let checkout = step(
+        &|step| step.starts_with("actions/checkout@"),
+        "a checkout of Cargo.toml",
+    );
+    let checked = configs
+        .iter()
+        .position(|config| {
+            config["name"].as_str() == Some("Check the tag is v<Cargo.toml's version>")
+        })
+        .unwrap_or_else(|| panic!("the tag check in {steps:#?}"));
+    let drafted = step(
+        &|step| step.contains("gh release create "),
+        "the draft release",
+    );
+    assert!(
+        checkout < checked && checked < drafted,
+        "the tag is checked against the checked-out Cargo.toml before the draft"
+    );
+
+    // The check itself, run against a crate at 0.1.0 whose dependencies
+    // carry other versions.
+    let crate_dir = TempDir::new().unwrap();
+    fs::write(
+        crate_dir.path().join("Cargo.toml"),
+        "[package]\n\
+         name = \"crate\"\n\
+         version = \"0.1.0\"\n\
+         \n\
+         [dependencies]\n\
+         one = { version = \"0.2.0\" }\n\
+         \n\
+         [dependencies.two]\n\
+         version = \"0.2.0\"\n",
+    )
+    .unwrap();
+    let check = |tag: &str| {
+        Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &steps[checked]])
+            .current_dir(crate_dir.path())
+            .env("GITHUB_REF_NAME", tag)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!check("v0.2.0"), "v0.2.0 stops a release of 0.1.0");
+    assert!(check("v0.1.0"), "v0.1.0 releases 0.1.0");
+}
+
 /// The workflow `.github/workflows/<file>`, parsed.
 fn workflow(file: &str) -> Yaml {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
