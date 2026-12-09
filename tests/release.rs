@@ -563,6 +563,13 @@ fn linux_builds_ship_deb_packages() {
         "a maintainer"
     );
     assert_eq!(deb["revision"].as_str(), Some(""), "no Debian revision");
+    // Plain text for `apt show`, not the README's markdown.
+    assert!(
+        deb["extended-description"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty() && !text.contains(['#', '[', '`'])),
+        "a plain extended description"
+    );
     assert_eq!(deb["section"].as_str(), Some("utils"));
     assert_eq!(deb["priority"].as_str(), Some("optional"));
     let assets: Vec<Vec<&str>> = deb["assets"]

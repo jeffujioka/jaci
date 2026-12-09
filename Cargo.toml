@@ -28,6 +28,7 @@ strip = true
 [package.metadata.deb]
 maintainer = "Jeff Fujioka <jefferson.fujioka@gmail.com>"
 revision = ""
+extended-description = "senna encodes an image into 24-bit colour ANSI art and shows it, with system details, as a banner when a shell starts."
 section = "utils"
 priority = "optional"
 assets = [
