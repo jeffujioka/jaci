@@ -448,6 +448,146 @@ fn tag_must_match_crate_version() {
     assert!(check("v0.1.0"), "v0.1.0 releases 0.1.0");
 }
 
+#[test]
+fn linux_builds_ship_deb_packages() {
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        let configs = steps(build, entry);
+        let steps = commands(build, entry);
+        if !LINUX_TARGETS.contains(&target) {
+            assert!(
+                !steps.iter().any(|step| step.contains("cargo deb")
+                    || step.contains("cargo-deb")
+                    || step.contains("DEB")),
+                "{target}: no .deb in {steps:#?}"
+            );
+            continue;
+        }
+        let step = |wanted: &dyn Fn(&str) -> bool, what: &str| {
+            steps
+                .iter()
+                .position(|step| wanted(step))
+                .unwrap_or_else(|| panic!("{target}: {what} in {steps:#?}"))
+        };
+
+        let checked = step(
+            &|step| step.contains("objdump -T"),
+            "the check of the glibc 2.17 binary",
+        );
+        let installed = step(
+            &|step| {
+                step.strip_prefix("cargo install --locked cargo-deb --version ")
+                    .is_some_and(exact_version)
+            },
+            "cargo-deb at a pinned version",
+        );
+        // The name, run as on a v0.1.0 tag: the tag without its v.
+        let named = step(
+            &|step| step.contains("$GITHUB_ENV") && step.contains("DEB="),
+            "the .deb's name",
+        );
+        let scratch = TempDir::new().unwrap();
+        let env_file = scratch.path().join("env");
+        let named_ok = Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &steps[named]])
+            .env("GITHUB_REF_NAME", "v0.1.0")
+            .env("GITHUB_ENV", &env_file)
+            .status()
+            .unwrap()
+            .success();
+        assert!(named_ok, "{target}: the naming step runs");
+        let arch = if target.starts_with("x86_64-") {
+            "amd64"
+        } else {
+            "arm64"
+        };
+        assert_eq!(
+            fs::read_to_string(&env_file).unwrap(),
+            format!("DEB=senna_0.1.0_{arch}.deb\n"),
+            "{target}: senna_<version>_{arch}.deb"
+        );
+        // From the checked binary, not a build of its own.
+        let packed = step(
+            &|step| {
+                step == format!("cargo deb --no-build --locked --target {target} --output \"$DEB\"")
+            },
+            "the .deb of the built binary",
+        );
+        let summed = step(
+            &|step| step == "shasum -a 256 \"$DEB\" > \"$DEB.sha256\"",
+            "the .deb's checksum",
+        );
+        let attested = configs
+            .iter()
+            .position(|config| {
+                config["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/attest-build-provenance@v"))
+                    && config["with"]["subject-path"].as_str() == Some("${{ env.DEB }}")
+            })
+            .unwrap_or_else(|| panic!("{target}: the .deb's attestation in {steps:#?}"));
+        let uploaded = step(
+            &|step| {
+                step.starts_with(&format!("gh release upload {TAG} "))
+                    && step.contains(" \"$DEB\" ")
+                    && step.contains(" \"$DEB.sha256\" ")
+                    && step.split_whitespace().any(|word| word == "--clobber")
+            },
+            "an upload of the .deb beside its checksum",
+        );
+        assert!(
+            checked < packed
+                && installed < packed
+                && named < packed
+                && packed < summed
+                && summed < uploaded
+                && packed < attested,
+            "{target}: the checked binary is packed, then summed, attested and uploaded"
+        );
+    }
+
+    // The package: the binary in /usr/bin, its licence and readme in its
+    // doc folder, and no Debian revision after the crate's version.
+    let manifest: toml::Table =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    let deb = &manifest["package"]["metadata"]["deb"];
+    assert!(
+        deb["maintainer"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty()),
+        "a maintainer"
+    );
+    assert_eq!(deb["revision"].as_str(), Some(""), "no Debian revision");
+    assert_eq!(deb["section"].as_str(), Some("utils"));
+    assert_eq!(deb["priority"].as_str(), Some("optional"));
+    let assets: Vec<Vec<&str>> = deb["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|asset| {
+            asset
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|part| part.as_str().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        assets,
+        [
+            ["target/release/senna", "usr/bin/", "755"],
+            ["LICENSE", "usr/share/doc/senna/", "644"],
+            ["README.md", "usr/share/doc/senna/", "644"],
+        ]
+    );
+}
+
 /// The workflow `.github/workflows/<file>`, parsed.
 fn workflow(file: &str) -> Yaml {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
