@@ -2,8 +2,9 @@
 //! workflow builds one archive per release target on a pushed `v*` tag.
 
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
@@ -429,7 +430,7 @@ fn tag_must_match_crate_version() {
     );
 
     // The check itself, run against a crate at 0.1.0 whose dependencies
-    // carry other versions.
+    // carry other versions, with the repository's scripts beside it.
     let crate_dir = TempDir::new().unwrap();
     fs::write(
         crate_dir.path().join("Cargo.toml"),
@@ -444,18 +445,386 @@ fn tag_must_match_crate_version() {
          version = \"0.2.0\"\n",
     )
     .unwrap();
+    std::os::unix::fs::symlink(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts"),
+        crate_dir.path().join("scripts"),
+    )
+    .unwrap();
     let check = |tag: &str| {
-        Command::new("bash")
-            .args(["-eo", "pipefail", "-c", &steps[checked]])
-            .current_dir(crate_dir.path())
-            .env("GITHUB_REF_NAME", tag)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        run_step(
+            &steps[checked],
+            crate_dir.path(),
+            &[("GITHUB_REF_NAME", tag)],
+        )
+        .status
+        .success()
     };
     assert!(!check("v0.2.0"), "v0.2.0 stops a release of 0.1.0");
     assert!(check("v0.1.0"), "v0.1.0 releases 0.1.0");
+}
+
+#[test]
+fn crate_version_reads_and_sets_only_the_package_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("scripts/crate-version.sh");
+    let dir = TempDir::new().unwrap();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::copy(root.join(file), dir.path().join(file)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let output = Command::new(&script)
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "crate-version.sh {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    // The crate's own version: an RC build runs these tests at its RC version.
+    assert_eq!(run(&[]), format!("{}\n", env!("CARGO_PKG_VERSION")));
+
+    assert_eq!(run(&["0.1.2-rc.1"]), "");
+    assert_eq!(
+        senna_versions(dir.path()),
+        ("0.1.2-rc.1".to_owned(), "0.1.2-rc.1".to_owned())
+    );
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        let before = fs::read_to_string(root.join(file)).unwrap();
+        let after = fs::read_to_string(dir.path().join(file)).unwrap();
+        assert_eq!(
+            before.lines().count(),
+            after.lines().count(),
+            "{file}: no line added or removed"
+        );
+        let changed = before
+            .lines()
+            .zip(after.lines())
+            .filter(|(before, after)| before != after)
+            .count();
+        assert_eq!(changed, 1, "{file}: one line changed");
+    }
+    assert_eq!(run(&[]), "0.1.2-rc.1\n");
+}
+
+/// A `fix:`, a `docs:`, a `feat:` and a breaking change, in that order, as
+/// pushed to `main` after the stable release v0.1.1.
+const SERIES: [(&str, &str); 4] = [
+    ("src/main.rs", "fix: keep the banner width"),
+    ("README.md", "docs: say how to install"),
+    ("src/main.rs", "feat: add a flag"),
+    ("src/main.rs", "feat!: drop the old flag"),
+];
+
+/// The RC tag after the first `pushes` of [`SERIES`] on v0.1.1, each push
+/// but the last tagged with its RC, v0.1.2-rc.1 onwards.
+fn rc_after_series(pushes: usize) -> String {
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    let released = repo.released("v0.1.1");
+    for (index, (file, message)) in SERIES[..pushes].iter().enumerate() {
+        if index > 0 {
+            repo.tag(&format!("v0.1.2-rc.{index}"));
+        }
+        repo.change(file, message);
+    }
+    repo.rc_tag(Some(&released))
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn fix_after_stable_release_starts_rc_series() {
+    assert_eq!(rc_after_series(1), "v0.1.2-rc.1");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn docs_change_takes_next_rc_number() {
+    assert_eq!(rc_after_series(2), "v0.1.2-rc.2");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn feature_in_0x_keeps_patch_bump() {
+    assert_eq!(rc_after_series(3), "v0.1.2-rc.3");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn breaking_change_restarts_series_at_new_minor() {
+    assert_eq!(rc_after_series(4), "v0.2.0-rc.1");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn change_outside_package_publishes_no_rc() {
+    let repo = CrateRepo::new("0.2.0");
+    repo.tag("v0.2.0");
+    let released = repo.released("v0.2.0");
+    repo.change(".github/workflows/ci.yml", "ci: cache the toolchain");
+    assert_eq!(repo.rc_tag(Some(&released)), "");
+}
+
+#[test]
+#[ignore = "runs release-plz against crates.io"]
+fn merging_this_work_proposes_0_1_1() {
+    let repo = CrateRepo::new("0.1.0");
+    repo.tag("v0.1.0");
+    let set = run_step("scripts/crate-version.sh 0.1.1", repo.path(), &[]);
+    assert!(set.status.success(), "{set:?}");
+    repo.git(&["commit", "-q", "-am", "feat: release automation"]);
+
+    assert_eq!(repo.rc_tag(None), "v0.1.1-rc.1");
+    let changelog = fs::read_to_string(repo.path().join("CHANGELOG.md")).unwrap();
+    assert!(
+        changelog.lines().any(|line| line.starts_with("## [0.1.1]")),
+        "the release PR's section: {changelog}"
+    );
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        senna_versions(root),
+        ("0.1.1".to_owned(), "0.1.1".to_owned())
+    );
+    let config: toml::Table = fs::read_to_string(root.join("release-plz.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let workspace = &config["workspace"];
+    assert_eq!(workspace["release_always"].as_bool(), Some(false));
+    assert_eq!(workspace["git_release_draft"].as_bool(), Some(true));
+    assert_eq!(workspace["git_release_type"].as_str(), Some("auto"));
+    assert_ne!(
+        workspace
+            .get("features_always_increment_minor")
+            .and_then(toml::Value::as_bool),
+        Some(true),
+        "a feature in 0.x raises the patch"
+    );
+}
+
+#[test]
+fn rerun_rebuilds_the_same_rc() {
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    repo.tag("v0.1.2-rc.1");
+    repo.change("README.md", "docs: say how to install");
+    repo.tag("v0.1.2-rc.2");
+
+    // No release-plz on this PATH: the tag at HEAD alone names the RC.
+    let rerun = run_step(
+        "scripts/rc-tag.sh",
+        repo.path(),
+        &[
+            ("PATH", "/usr/bin:/bin"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ],
+    );
+    assert!(
+        rerun.status.success(),
+        "rc-tag.sh failed: {}",
+        String::from_utf8_lossy(&rerun.stderr)
+    );
+    assert_eq!(String::from_utf8(rerun.stdout).unwrap(), "v0.1.2-rc.2\n");
+    assert_eq!(
+        repo.git(&["tag", "--list", "v0.1.2-rc.*"]),
+        "v0.1.2-rc.1\nv0.1.2-rc.2\n"
+    );
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn failing_release_plz_names_no_tag() {
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    let missing = TempDir::new().unwrap();
+    let output = Command::new(repo.path().join("scripts/rc-tag.sh"))
+        .arg("--registry-manifest-path")
+        .arg(missing.path().join("missing/Cargo.toml"))
+        .current_dir(repo.path())
+        .envs(GIT_ENV)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "release-plz's failure fails it");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "", "no tag");
+}
+
+/// `script` run as a workflow's `run` step: bash with pipefail, in `dir`,
+/// with `env` added to the test's environment.
+fn run_step(script: &str, dir: &Path, env: &[(&str, &str)]) -> Output {
+    Command::new("bash")
+        .args(["-eo", "pipefail", "-c", script])
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+/// senna's version in `dir`'s `Cargo.toml` and in its `Cargo.lock`.
+fn senna_versions(dir: &Path) -> (String, String) {
+    let read = |file: &str| -> toml::Table {
+        fs::read_to_string(dir.join(file)).unwrap().parse().unwrap()
+    };
+    let manifest = read("Cargo.toml");
+    let lock = read("Cargo.lock");
+    let locked = lock["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"].as_str() == Some("senna"))
+        .expect("senna in Cargo.lock");
+    (
+        manifest["package"]["version"].as_str().unwrap().to_owned(),
+        locked["version"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// git's environment in a [`CrateRepo`]: no developer config, a fixed author.
+const GIT_ENV: [(&str, &str); 6] = [
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_AUTHOR_NAME", "senna"),
+    ("GIT_AUTHOR_EMAIL", "senna@example.com"),
+    ("GIT_COMMITTER_NAME", "senna"),
+    ("GIT_COMMITTER_EMAIL", "senna@example.com"),
+];
+
+/// A temporary git repository of senna's crate on `main`, for release-plz.
+struct CrateRepo {
+    repo: TempDir,
+    /// The checkouts of released tags, outside the repository.
+    worktrees: TempDir,
+}
+
+impl CrateRepo {
+    /// The crate's files at `version`, committed as `chore: senna <version>`.
+    fn new(version: &str) -> CrateRepo {
+        let repo = CrateRepo {
+            repo: TempDir::new().unwrap(),
+            worktrees: TempDir::new().unwrap(),
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for entry in [
+            "src",
+            "Cargo.toml",
+            "Cargo.lock",
+            "README.md",
+            "LICENSE",
+            ".gitignore",
+            "release-plz.toml",
+            "scripts",
+        ] {
+            copy_tree(&root.join(entry), &repo.path().join(entry));
+        }
+        repo.git(&["init", "-q", "-b", "main"]);
+        let set = run_step(
+            &format!("scripts/crate-version.sh {version}"),
+            repo.path(),
+            &[],
+        );
+        assert!(set.status.success(), "{set:?}");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", &format!("chore: senna {version}")]);
+        repo
+    }
+
+    fn path(&self) -> &Path {
+        self.repo.path()
+    }
+
+    /// git's stdout for `args`, which must succeed.
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .envs(GIT_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// A line `message` added to `file`, a comment in a `.rs` file, and
+    /// committed with `message`.
+    fn change(&self, file: &str, message: &str) {
+        let path = self.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let line = if file.ends_with(".rs") {
+            format!("// {message}\n")
+        } else {
+            format!("{message}\n")
+        };
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
+        self.git(&["add", "--", file]);
+        self.git(&["commit", "-q", "-m", message]);
+    }
+
+    fn tag(&self, name: &str) {
+        self.git(&["tag", name]);
+    }
+
+    /// The `Cargo.toml` of a checkout of `tag`, the version as released.
+    fn released(&self, tag: &str) -> PathBuf {
+        let checkout = self.worktrees.path().join(tag);
+        self.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            checkout.to_str().unwrap(),
+            tag,
+        ]);
+        checkout.join("Cargo.toml")
+    }
+
+    /// What `scripts/rc-tag.sh` names, compared with the `released` crate
+    /// when given, else with crates.io.
+    fn rc_tag(&self, released: Option<&Path>) -> String {
+        let mut command = Command::new(self.path().join("scripts/rc-tag.sh"));
+        if let Some(released) = released {
+            command.arg("--registry-manifest-path").arg(released);
+        }
+        let output = command
+            .current_dir(self.path())
+            .envs(GIT_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "rc-tag.sh failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+}
+
+/// `from`, a file or a folder and everything in it, copied to `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    if from.is_dir() {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy_tree(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        fs::copy(from, to).unwrap();
+    }
 }
 
 #[test]
