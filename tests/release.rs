@@ -3133,7 +3133,7 @@ fn readme_lists_every_install_way() {
         "https://github.com/jeffujioka/senna/releases",
         "tar -xzf",
         "cargo install",
-        "xattr -d com.apple.quarantine senna",
+        "xattr -d com.apple.quarantine ~/.local/bin/senna",
     ] {
         assert!(
             install.contains(wanted),

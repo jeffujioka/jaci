@@ -73,7 +73,7 @@ On macOS, a tarball downloaded in a browser is quarantined, and macOS refuses to
 until you clear the flag:
 
 ```sh
-xattr -d com.apple.quarantine senna
+xattr -d com.apple.quarantine ~/.local/bin/senna
 ```
 
 From source, with Rust 1.87 or newer:
