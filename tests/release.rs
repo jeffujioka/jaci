@@ -2567,8 +2567,12 @@ fn secrets_reach_only_their_steps() {
             }
         }
         // No other secret anywhere: not in a workflow's or a job's env, an
-        // `if` or a script.
-        assert_eq!(secret_reads(&text), reached, "{file}: a secret elsewhere");
+        // `if` or a script. Comments are not part of the parsed workflow.
+        assert_eq!(
+            workflow_secret_reads(&workflow),
+            reached,
+            "{file}: a secret elsewhere"
+        );
     }
 }
 
@@ -2580,6 +2584,20 @@ fn secret_reads(text: &str) -> usize {
             !text[..*at].ends_with(|c: char| c == '.' || c == '_' || c.is_ascii_alphanumeric())
         })
         .count()
+}
+
+/// How many secrets the keys and values of `yaml`, and of everything in it,
+/// read.
+fn workflow_secret_reads(yaml: &Yaml) -> usize {
+    match yaml {
+        Yaml::String(text) => secret_reads(text),
+        Yaml::Array(items) => items.iter().map(workflow_secret_reads).sum(),
+        Yaml::Hash(hash) => hash
+            .iter()
+            .map(|(key, value)| workflow_secret_reads(key) + workflow_secret_reads(value))
+            .sum(),
+        _ => 0,
+    }
 }
 
 /// The job of `workflow` that needs the one publishing the release.
