@@ -94,6 +94,11 @@ jobs:
         # No token in .git/config for the build's code to read.
         with:
           persist-credentials: false
+      # In this workspace alone, never committed: the binary and the .deb
+      # carry the RC version, and the tag check below reads it.
+      - if: needs.tag.outputs.rc == 'true'
+        name: Set the RC version
+        run: scripts/crate-version.sh "${TAG#v}"
       # crate-version.sh reads the [package] version of the checked-out
       # Cargo.toml, so no asset goes up under another version's tag.
       - name: Check the tag is v<the version being built>

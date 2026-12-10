@@ -25,6 +25,8 @@ const MACOS_RUNNER: &str = "macos-latest";
 const TAG: &str = "\"$TAG\"";
 /// The tag check of every build.
 const TAG_CHECK: &str = "Check the tag is v<the version being built>";
+/// The build's step that sets an RC's version in its workspace.
+const RC_SET: &str = "Set the RC version";
 /// The tag job's step that names the tag its push builds.
 const NAMING: &str = "Name the tag this push builds";
 /// The tag job's step that tags the pushed commit and drafts the release.
@@ -499,6 +501,124 @@ fn stable_tag_differing_from_cargo_toml_stops_the_build() {
     );
     let passed = check("v0.1.1");
     assert!(passed.status.success(), "v0.1.1 builds 0.1.1: {passed:?}");
+}
+
+#[test]
+fn rc_tag_matching_set_version_passes() {
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    let is_set = |config: &&Yaml| config["name"].as_str() == Some(RC_SET);
+
+    // An RC's version is set after the checkout, before the tag check.
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        let configs = steps(
+            build,
+            &with_values(entry, &[("needs.tag.outputs.rc", "true")]),
+        );
+        let checkout = configs.iter().position(|config| {
+            config["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+        });
+        let set = configs.iter().position(is_set);
+        let checked = configs
+            .iter()
+            .position(|config| config["name"].as_str() == Some(TAG_CHECK));
+        assert!(
+            matches!(
+                (checkout, set, checked),
+                (Some(checkout), Some(set), Some(checked)) if checkout < set && set < checked
+            ),
+            "{target}: the RC version is set after the checkout, before the tag check in {configs:#?}"
+        );
+        let stable = with_values(entry, &[("needs.tag.outputs.rc", "false")]);
+        assert!(
+            !steps(build, &stable).iter().any(is_set),
+            "{target}: a stable build keeps Cargo.toml's version"
+        );
+    }
+
+    // The set step and then the check, run in a crate at 0.1.1 with the
+    // repository's scripts beside it.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crate_dir = TempDir::new().unwrap();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::copy(root.join(file), crate_dir.path().join(file)).unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("scripts"), crate_dir.path().join("scripts")).unwrap();
+    // At 0.1.1 whatever version this test runs at: an RC build runs it at
+    // its RC version.
+    for (what, script) in [
+        ("0.1.1", "scripts/crate-version.sh 0.1.1"),
+        (RC_SET, step_named(build, RC_SET)["run"].as_str().unwrap()),
+        (
+            TAG_CHECK,
+            step_named(build, TAG_CHECK)["run"].as_str().unwrap(),
+        ),
+    ] {
+        let output = run_step(script, crate_dir.path(), &[("TAG", "v0.1.2-rc.1")]);
+        assert!(output.status.success(), "{what} failed: {output:?}");
+    }
+    let version = run_step("scripts/crate-version.sh", crate_dir.path(), &[]);
+    assert_eq!(String::from_utf8(version.stdout).unwrap(), "0.1.2-rc.1\n");
+}
+
+#[test]
+#[ignore = "runs a full release build"]
+fn rc_binary_reports_rc_version() {
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    let repo = CrateRepo::new("0.1.1");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+
+    let set = run_step(
+        step_named(build, RC_SET)["run"].as_str().unwrap(),
+        repo.path(),
+        &[("TAG", "v0.1.2-rc.1")],
+    );
+    assert!(set.status.success(), "the set step failed: {set:?}");
+    assert_eq!(
+        senna_versions(repo.path()),
+        ("0.1.2-rc.1".to_owned(), "0.1.2-rc.1".to_owned())
+    );
+    let target = repo.worktrees.path().join("target");
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "--release", "--locked"])
+        .current_dir(repo.path())
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "cargo build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let version = Command::new(target.join("release").join("senna"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap(),
+        "senna 0.1.2-rc.1\n"
+    );
+
+    // The version is set in the workspace alone: nothing is committed.
+    assert!(
+        repo.git(&["show", "HEAD:Cargo.toml"])
+            .lines()
+            .any(|line| line == "version = \"0.1.1\""),
+        "the commit keeps 0.1.1"
+    );
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    for step in build["steps"].as_vec().unwrap() {
+        let run = step["run"].as_str().unwrap_or_default();
+        assert!(
+            !run.contains("git commit") && !run.contains("git push"),
+            "no build step commits or pushes: {run}"
+        );
+    }
 }
 
 #[test]
