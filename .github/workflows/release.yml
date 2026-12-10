@@ -70,13 +70,24 @@ jobs:
           version: 0.5.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      # The released tag, or nothing when this push released nothing.
+      # The released tag, or nothing when this push released nothing. On a
+      # re-run of the release push release-plz finds its tag and names no
+      # release, so the version's tag, when the push adds no commit after it,
+      # still names the release the run has to finish.
       - id: stable
         name: Name the released tag
         env:
           RELEASES: ${{ steps.registry.outputs.releases || steps.trusted.outputs.releases }}
         run: |
           tag=$(printf '%s' "$RELEASES" | jq -r '.[0].tag // empty')
+          if [ -z "$tag" ]; then
+            version_tag="v$(scripts/crate-version.sh)"
+            if git rev-parse -q --verify "refs/tags/$version_tag" > /dev/null &&
+              git merge-base --is-ancestor "$version_tag" "$GITHUB_SHA" &&
+              [ -z "$(git rev-list --no-merges "$version_tag..$GITHUB_SHA")" ]; then
+              tag=$version_tag
+            fi
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   # The release PR proposes the next version of what is unreleased on main,
