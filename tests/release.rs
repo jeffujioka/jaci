@@ -890,7 +890,7 @@ fn rc_leaves_the_tap_alone() {
     repo.tag("v0.1.1");
     repo.change("src/main.rs", "fix: keep the banner width");
     repo.tag("v0.1.2-rc.1");
-    assert_eq!(named_tag(&repo), "tag=v0.1.2-rc.1\nrc=true\n");
+    assert_eq!(named_tag(&repo, &[]), "tag=v0.1.2-rc.1\nrc=true\n");
 }
 
 #[test]
@@ -1049,7 +1049,7 @@ fn rerun_rebuilds_the_same_rc() {
 
     // No release-plz on the naming step's PATH: the tag at HEAD alone names
     // the RC, and the draft step finds both the tag and the draft.
-    assert_eq!(named_tag(&repo), "tag=v0.1.2-rc.2\nrc=true\n");
+    assert_eq!(named_tag(&repo, &[]), "tag=v0.1.2-rc.2\nrc=true\n");
     assert_eq!(
         drafted_calls(&repo, "v0.1.2-rc.2", &[("GH_RELEASE_EXISTS", "1")]),
         "release view v0.1.2-rc.2\n"
@@ -1060,22 +1060,129 @@ fn rerun_rebuilds_the_same_rc() {
     );
 }
 
+#[test]
+#[ignore = "runs release-plz against crates.io and a release build"]
+fn rc_pipeline_end_to_end() {
+    let repo = CrateRepo::new("0.1.0");
+    repo.tag("v0.1.0");
+    let set = run_step("scripts/crate-version.sh 0.1.1", repo.path(), &[]);
+    assert!(set.status.success(), "{set:?}");
+    repo.git(&["commit", "-q", "-am", "feat: release automation"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+
+    // The tag job: release-plz names the RC, and the tag and draft follow.
+    let path = std::env::var("PATH").unwrap();
+    assert_eq!(
+        named_tag(&repo, &[("PATH", &path)]),
+        "tag=v0.1.1-rc.1\nrc=true\n"
+    );
+    assert_eq!(
+        drafted_calls(&repo, "v0.1.1-rc.1", &[]),
+        "api repos/jeffujioka/senna/git/refs -f ref=refs/tags/v0.1.1-rc.1 -f sha=0123abc\n\
+         release view v0.1.1-rc.1\n\
+         release create v0.1.1-rc.1 --verify-tag --draft --prerelease --generate-notes\n"
+    );
+
+    // The build job for the host's entry, in a fresh checkout of the push,
+    // without its tests and installs.
+    let scratch = TempDir::new().unwrap();
+    let clone = scratch.path().join("senna");
+    repo.git(&["clone", "-q", ".", clone.to_str().unwrap()]);
+    let (bin, log) = gh_stand_in(scratch.path());
+    let path = format!("{}:{path}", bin.display());
+    let env = [
+        ("PATH", path.as_str()),
+        ("TAG", "v0.1.1-rc.1"),
+        ("GITHUB_WORKSPACE", clone.to_str().unwrap()),
+        ("CARGO_TARGET_DIR", "target"),
+    ];
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    let host = host_target();
+    let entry = build["strategy"]["matrix"]["include"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["target"].as_str() == Some(host.as_str()))
+        .unwrap_or_else(|| panic!("a build entry for the host {host}"));
+    let entry = with_values(entry, &[("needs.tag.outputs.rc", "true")]);
+    for step in steps(build, &entry) {
+        let Some(run) = step["run"].as_str() else {
+            continue;
+        };
+        let run = with_matrix(run, &entry);
+        if run.starts_with("cargo test --locked") || run.starts_with("cargo install") {
+            continue;
+        }
+        let ran = run_step(&run, &clone, &env);
+        assert!(ran.status.success(), "{run}: {ran:?}");
+    }
+
+    let archive = format!("senna-v0.1.1-rc.1-{host}.tar.gz");
+    let checked = run_step(&format!("shasum -a 256 -c {archive}.sha256"), &clone, &[]);
+    assert!(checked.status.success(), "{checked:?}");
+    let unpacked = scratch.path().join("unpacked");
+    fs::create_dir(&unpacked).unwrap();
+    let untar = run_step(
+        &format!(
+            "tar -xzf {} -C {}",
+            clone.join(&archive).display(),
+            unpacked.display()
+        ),
+        scratch.path(),
+        &[],
+    );
+    assert!(untar.status.success(), "{untar:?}");
+    let version = Command::new(unpacked.join("senna"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success(), "{version:?}");
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap(),
+        "senna 0.1.1-rc.1\n"
+    );
+    let uploaded = format!("release upload v0.1.1-rc.1 {archive} {archive}.sha256 --clobber\n");
+    assert_eq!(fs::read_to_string(&log).unwrap(), uploaded);
+    let cloned = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&clone)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(cloned.stdout).unwrap(), head);
+
+    // The publish job: public, never the latest release.
+    let published = run_step(
+        workflow["jobs"]["publish"]["steps"][0]["run"]
+            .as_str()
+            .unwrap(),
+        scratch.path(),
+        &[("PATH", &path), ("TAG", "v0.1.1-rc.1"), ("LATEST", "false")],
+    );
+    assert!(published.status.success(), "{published:?}");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!("{uploaded}release edit v0.1.1-rc.1 --draft=false --latest=false\n")
+    );
+}
+
 /// What the tag job's naming step writes to `GITHUB_OUTPUT` in `repo`, with
-/// no release-plz on its PATH.
-fn named_tag(repo: &CrateRepo) -> String {
+/// no release-plz on its PATH unless `env` adds one.
+fn named_tag(repo: &CrateRepo, env: &[(&str, &str)]) -> String {
     let workflow = workflow("release.yml");
     let outputs = repo.worktrees.path().join("outputs");
-    let mut env = GIT_ENV.to_vec();
-    env.extend([
+    let mut all = GIT_ENV.to_vec();
+    all.extend([
         ("PATH", "/usr/bin:/bin"),
         ("GITHUB_OUTPUT", outputs.to_str().unwrap()),
     ]);
+    all.extend_from_slice(env);
     let named = run_step(
         step_named(&workflow["jobs"]["tag"], NAMING)["run"]
             .as_str()
             .unwrap(),
         repo.path(),
-        &env,
+        &all,
     );
     assert!(named.status.success(), "the naming step failed: {named:?}");
     fs::read_to_string(outputs).unwrap()
@@ -1879,22 +1986,42 @@ fn commands(job: &Yaml, entry: &Yaml) -> Vec<String> {
     steps(job, entry)
         .into_iter()
         .map(|step| {
-            let command = step["uses"].as_str().or(step["run"].as_str()).unwrap();
-            entry.as_hash().into_iter().flatten().fold(
-                command.trim().to_owned(),
-                |command, (key, value)| {
-                    let value = match value {
-                        Yaml::Boolean(value) => value.to_string(),
-                        value => value.as_str().unwrap().to_owned(),
-                    };
-                    command.replace(
-                        &format!("${{{{ matrix.{} }}}}", key.as_str().unwrap()),
-                        &value,
-                    )
-                },
+            with_matrix(
+                step["uses"].as_str().or(step["run"].as_str()).unwrap(),
+                entry,
             )
         })
         .collect()
+}
+
+/// `command`, trimmed, with the matrix `entry`'s values for its
+/// `${{ matrix.* }}`.
+fn with_matrix(command: &str, entry: &Yaml) -> String {
+    entry.as_hash().into_iter().flatten().fold(
+        command.trim().to_owned(),
+        |command, (key, value)| {
+            let value = match value {
+                Yaml::Boolean(value) => value.to_string(),
+                value => value.as_str().unwrap().to_owned(),
+            };
+            command.replace(
+                &format!("${{{{ matrix.{} }}}}", key.as_str().unwrap()),
+                &value,
+            )
+        },
+    )
+}
+
+/// The host's target triple: the `host:` line of `rustc -vV`.
+fn host_target() -> String {
+    let output = Command::new("rustc").arg("-vV").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("a host line")
+        .to_owned()
 }
 
 /// The boolean `entry` holds for the step condition `matrix.<key>`.
