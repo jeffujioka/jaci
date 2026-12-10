@@ -1,7 +1,9 @@
 name: Release
 
-# Every push to main publishes the release candidate it names, or nothing
-# when release-plz proposes no release. No tag, button or event starts it.
+# The push that merges the release PR releases its version through
+# release-plz; every other push to main publishes the release candidate it
+# names, or nothing when release-plz proposes no release. No tag, button or
+# event starts it.
 on:
   push:
     branches: [main]
@@ -17,9 +19,61 @@ permissions:
   # The build-provenance attestations.
   id-token: write
   attestations: write
+  # release-plz releases only a commit of a merged release PR.
+  pull-requests: read
 
 jobs:
+  # On the push that merges the release PR, release-plz publishes the crate,
+  # tags it and drafts its GitHub release; on any other push it releases
+  # nothing. A failed release stops the run.
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.stable.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        # No token in .git/config; release-plz takes its own.
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # `if` cannot read secrets, so this step tells the rest whether one is set.
+      - id: secrets
+        name: Check which crates.io credential is set
+        env:
+          CARGO_SET: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+        run: echo "cargo=$CARGO_SET" >> "$GITHUB_OUTPUT"
+      # The first publish of a crate needs a registry token.
+      - id: registry
+        if: steps.secrets.outputs.cargo == 'true'
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+          version: 0.5.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # Later publishes go through trusted publishing, with the run's OIDC
+      # token.
+      - id: trusted
+        if: steps.secrets.outputs.cargo != 'true'
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+          version: 0.5.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # The released tag, or nothing when this push released nothing.
+      - id: stable
+        name: Name the released tag
+        env:
+          RELEASES: ${{ steps.registry.outputs.releases || steps.trusted.outputs.releases }}
+        run: |
+          tag=$(printf '%s' "$RELEASES" | jq -r '.[0].tag // empty')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   tag:
+    needs: release
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -34,10 +88,18 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: release-plz@0.5.0
+      # A released version builds under its own tag, and names no RC.
       # release-plz update changes the work tree, which no later step reads.
       - id: tag
         name: Name the tag this push builds
+        env:
+          STABLE: ${{ needs.release.outputs.tag }}
         run: |
+          if [ -n "$STABLE" ]; then
+            echo "tag=$STABLE" >> "$GITHUB_OUTPUT"
+            echo "rc=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag=$(scripts/rc-tag.sh)
           if [ -z "$tag" ]; then
             echo "::notice::release-plz proposes no release, so this push publishes no release candidate"
