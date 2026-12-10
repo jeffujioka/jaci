@@ -2064,7 +2064,11 @@ fn formula_names_each_archive_with_its_checksum() {
     );
     let formula = String::from_utf8(rendered.stdout).unwrap();
     let lines: Vec<&str> = formula.lines().map(str::trim).collect();
-    assert!(lines.contains(&"version \"1.2.3\""), "{formula}");
+    // Homebrew reads the version from the archive URLs.
+    assert!(
+        !lines.iter().any(|line| line.starts_with("version")),
+        "no version line: {formula}"
+    );
     for (index, target) in RELEASE_TARGETS.iter().enumerate() {
         let url = format!(
             "url \"https://github.com/jeffujioka/senna/releases/download/v1.2.3/senna-v1.2.3-{target}.tar.gz\""
