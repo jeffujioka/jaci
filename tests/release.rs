@@ -1092,14 +1092,11 @@ fn merged_release_pr_releases_its_version() {
         stable["env"]["RELEASES"].as_str(),
         Some("${{ steps.registry.outputs.releases || steps.trusted.outputs.releases }}")
     );
-    let scratch = TempDir::new().unwrap();
+    // No release-plz release and no stable tag: no tag.
+    let repo = CrateRepo::new("0.1.1");
     let released = r#"[{"package_name":"senna","prs":[],"tag":"v0.1.1","version":"0.1.1"}]"#;
     for (releases, written) in [(released, "tag=v0.1.1\n"), ("[]", "tag=\n"), ("", "tag=\n")] {
-        assert_eq!(
-            step_outputs(stable, scratch.path(), &[("RELEASES", releases)]).0,
-            written,
-            "{releases:?}"
-        );
+        assert_eq!(stable_tag(&repo, releases, "HEAD"), written, "{releases:?}");
     }
     assert_eq!(
         release["outputs"]["tag"].as_str(),
@@ -1137,6 +1134,66 @@ fn merged_release_pr_releases_its_version() {
             );
         }
     }
+}
+
+#[test]
+fn rerun_finishes_the_stable_release() {
+    // The release job's checkout of the pushed commit holds every tag.
+    let workflow = workflow("release.yml");
+    let checkout = &workflow["jobs"]["release"]["steps"][0];
+    assert_eq!(checkout["uses"].as_str(), Some("actions/checkout@v4"));
+    assert_eq!(checkout["with"]["fetch-depth"].as_i64(), Some(0));
+
+    // A re-run of the release push: release-plz finds its tag and releases
+    // nothing, and the step names the tag on the pushed commit.
+    let repo = CrateRepo::new("0.1.0");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    let set = run_step("scripts/crate-version.sh 0.1.1", repo.path(), &[]);
+    assert!(set.status.success(), "{set:?}");
+    repo.git(&["commit", "-q", "-am", "chore: release v0.1.1"]);
+    for releases in ["[]", ""] {
+        assert_eq!(stable_tag(&repo, releases, "HEAD"), "tag=\n", "untagged");
+    }
+    repo.tag("v0.1.1");
+    for releases in ["[]", ""] {
+        assert_eq!(stable_tag(&repo, releases, "HEAD"), "tag=v0.1.1\n");
+    }
+
+    // The release PR merged with a merge commit over the tagged commit.
+    let merge = repo.git(&[
+        "commit-tree",
+        "-m",
+        "Merge pull request #2 from release-plz",
+        "-p",
+        "HEAD~1",
+        "-p",
+        "HEAD",
+        "HEAD^{tree}",
+    ]);
+    assert_eq!(
+        stable_tag(&repo, "[]", merge.trim()),
+        "tag=v0.1.1\n",
+        "merge"
+    );
+
+    // A later ordinary push releases nothing.
+    repo.change("src/main.rs", "fix: keep the banner height");
+    assert_eq!(stable_tag(&repo, "[]", "HEAD"), "tag=\n", "later push");
+}
+
+/// What the release job's stable step writes to `GITHUB_OUTPUT` in `repo`,
+/// with release-plz's `releases` and the pushed commit `sha`.
+fn stable_tag(repo: &CrateRepo, releases: &str, sha: &str) -> String {
+    let workflow = workflow("release.yml");
+    let sha = repo.git(&["rev-parse", sha]);
+    let mut env = GIT_ENV.to_vec();
+    env.extend([("RELEASES", releases), ("GITHUB_SHA", sha.trim())]);
+    step_outputs(
+        step_with_id(&workflow["jobs"]["release"], "stable"),
+        repo.path(),
+        &env,
+    )
+    .0
 }
 
 #[test]
@@ -1266,17 +1323,12 @@ fn merged_fix_updates_the_release_pr() {
 #[ignore = "runs release-plz"]
 fn ordinary_merge_makes_no_stable_release() {
     // The stable step names no tag when release-plz released nothing.
-    let workflow = workflow("release.yml");
-    let scratch = TempDir::new().unwrap();
-    assert_eq!(
-        step_outputs(
-            step_with_id(&workflow["jobs"]["release"], "stable"),
-            scratch.path(),
-            &[("RELEASES", "[]")]
-        )
-        .0,
-        "tag=\n"
-    );
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    let released = repo.released("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    repo.change("src/main.rs", "feat: add a flag");
+    assert_eq!(stable_tag(&repo, "[]", "HEAD"), "tag=\n");
     let config: toml::Table =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("release-plz.toml"))
             .unwrap()
@@ -1285,11 +1337,6 @@ fn ordinary_merge_makes_no_stable_release() {
     assert_eq!(config["workspace"]["release_always"].as_bool(), Some(false));
 
     // The release PR lists the feature, still at the fix's version.
-    let repo = CrateRepo::new("0.1.1");
-    repo.tag("v0.1.1");
-    let released = repo.released("v0.1.1");
-    repo.change("src/main.rs", "fix: keep the banner width");
-    repo.change("src/main.rs", "feat: add a flag");
     let changelog = repo.release_pr(Some(&released));
     assert_eq!(
         senna_versions(repo.path()),
@@ -1547,17 +1594,8 @@ fn stable_pipeline_end_to_end() {
 
     // The release job names what release-plz released; the tag job builds it.
     let workflow = workflow("release.yml");
-    let scratch = TempDir::new().unwrap();
     let released = r#"[{"package_name":"senna","prs":[],"tag":"v0.1.1","version":"0.1.1"}]"#;
-    assert_eq!(
-        step_outputs(
-            step_with_id(&workflow["jobs"]["release"], "stable"),
-            scratch.path(),
-            &[("RELEASES", released)]
-        )
-        .0,
-        "tag=v0.1.1\n"
-    );
+    assert_eq!(stable_tag(&repo, released, "HEAD"), "tag=v0.1.1\n");
     assert_eq!(
         named_tag(&repo, &[("STABLE", "v0.1.1")]),
         "tag=v0.1.1\nrc=false\n"
