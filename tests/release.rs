@@ -488,10 +488,11 @@ fn crate_version_reads_and_sets_only_the_package_version() {
     // The crate's own version: an RC build runs these tests at its RC version.
     assert_eq!(run(&[]), format!("{}\n", env!("CARGO_PKG_VERSION")));
 
-    assert_eq!(run(&["0.1.2-rc.1"]), "");
+    // A version no release reaches, so it differs from any version built.
+    assert_eq!(run(&["9.9.9-test.1"]), "");
     assert_eq!(
         senna_versions(dir.path()),
-        ("0.1.2-rc.1".to_owned(), "0.1.2-rc.1".to_owned())
+        ("9.9.9-test.1".to_owned(), "9.9.9-test.1".to_owned())
     );
     for file in ["Cargo.toml", "Cargo.lock"] {
         let before = fs::read_to_string(root.join(file)).unwrap();
@@ -508,7 +509,7 @@ fn crate_version_reads_and_sets_only_the_package_version() {
             .count();
         assert_eq!(changed, 1, "{file}: one line changed");
     }
-    assert_eq!(run(&[]), "0.1.2-rc.1\n");
+    assert_eq!(run(&[]), "9.9.9-test.1\n");
 }
 
 /// A `fix:`, a `docs:`, a `feat:` and a breaking change, in that order, as
