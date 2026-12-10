@@ -49,7 +49,6 @@ cat <<FORMULA
 class Senna < Formula
   desc "$desc"
   homepage "$repo"
-  version "${tag#v}"
   license "MIT"
 
   on_macos do
