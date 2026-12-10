@@ -1253,7 +1253,7 @@ fn merged_fix_updates_the_release_pr() {
     repo.tag("v0.1.1");
     let released = repo.released("v0.1.1");
     repo.change("src/main.rs", "fix: keep the banner width");
-    let changelog = repo.release_pr(&released);
+    let changelog = repo.release_pr(Some(&released));
     assert_eq!(
         senna_versions(repo.path()),
         ("0.1.2".to_owned(), "0.1.2".to_owned())
@@ -1290,7 +1290,7 @@ fn ordinary_merge_makes_no_stable_release() {
     let released = repo.released("v0.1.1");
     repo.change("src/main.rs", "fix: keep the banner width");
     repo.change("src/main.rs", "feat: add a flag");
-    let changelog = repo.release_pr(&released);
+    let changelog = repo.release_pr(Some(&released));
     assert_eq!(
         senna_versions(repo.path()),
         ("0.1.2".to_owned(), "0.1.2".to_owned())
@@ -1500,7 +1500,6 @@ fn rc_pipeline_end_to_end() {
     let set = run_step("scripts/crate-version.sh 0.1.1", repo.path(), &[]);
     assert!(set.status.success(), "{set:?}");
     repo.git(&["commit", "-q", "-am", "feat: release automation"]);
-    let head = repo.git(&["rev-parse", "HEAD"]);
 
     // The tag job: release-plz names the RC, and the tag and draft follow.
     let path = std::env::var("PATH").unwrap();
@@ -1515,16 +1514,147 @@ fn rc_pipeline_end_to_end() {
          release create v0.1.1-rc.1 --verify-tag --draft --prerelease --generate-notes\n"
     );
 
-    // The build job for the host's entry, in a fresh checkout of the push,
-    // without its tests and installs.
+    // The build job for the host's entry, then the publish job: public,
+    // never the latest release.
+    let build = host_build(&repo, "v0.1.1-rc.1", "true");
+    assert_eq!(
+        build.published("false"),
+        format!(
+            "release upload v0.1.1-rc.1 {archive} {archive}.sha256 --clobber\n\
+             release edit v0.1.1-rc.1 --draft=false --latest=false\n",
+            archive = build.archive
+        )
+    );
+}
+
+#[test]
+#[ignore = "runs release-plz against crates.io and a release build"]
+fn stable_pipeline_end_to_end() {
+    let repo = CrateRepo::new("0.1.0");
+    repo.tag("v0.1.0");
+    let set = run_step("scripts/crate-version.sh 0.1.1", repo.path(), &[]);
+    assert!(set.status.success(), "{set:?}");
+    repo.git(&["commit", "-q", "-am", "feat: release automation"]);
+
+    // The release PR's change, merged.
+    let changelog = repo.release_pr(None);
+    assert!(
+        changelog.lines().any(|line| line.starts_with("## [0.1.1]")),
+        "the release PR's section: {changelog}"
+    );
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "chore: release v0.1.1"]);
+
+    // The release job names what release-plz released; the tag job builds it.
+    let workflow = workflow("release.yml");
+    let scratch = TempDir::new().unwrap();
+    let released = r#"[{"package_name":"senna","prs":[],"tag":"v0.1.1","version":"0.1.1"}]"#;
+    assert_eq!(
+        step_outputs(
+            step_with_id(&workflow["jobs"]["release"], "stable"),
+            scratch.path(),
+            &[("RELEASES", released)]
+        )
+        .0,
+        "tag=v0.1.1\n"
+    );
+    assert_eq!(
+        named_tag(&repo, &[("STABLE", "v0.1.1")]),
+        "tag=v0.1.1\nrc=false\n"
+    );
+
+    // The build job for the host's entry, then the publish job: public, as
+    // the latest release.
+    let build = host_build(&repo, "v0.1.1", "false");
+    let archive = &build.archive;
+    assert_eq!(
+        build.published("true"),
+        format!(
+            "release upload v0.1.1 {archive} {archive}.sha256 --clobber\n\
+             release edit v0.1.1 --draft=false --latest=true\n"
+        )
+    );
+
+    // The homebrew job's commit, with the host archive's real checksum and
+    // the other archives' stand-ins, in a local tap.
+    let temp = build.scratch.path();
+    let sums = tap_inputs(&build.clone, temp, "v0.1.1");
+    let checksum = format!("{archive}.sha256");
+    fs::copy(build.clone.join(&checksum), sums.join(&checksum)).unwrap();
+    commit_formula(
+        step_named(tap_job(&workflow), "Commit the formula to the tap")["run"]
+            .as_str()
+            .unwrap(),
+        &build.clone,
+        temp,
+        "v0.1.1",
+    );
+    assert_eq!(
+        tap_git(&build.clone, &["-C", "homebrew-tap", "log", "--format=%s"]),
+        "senna 0.1.1\ntap\n"
+    );
+    let formula = fs::read_to_string(build.clone.join("homebrew-tap/Formula/senna.rb")).unwrap();
+    let sum = fs::read_to_string(build.clone.join(&checksum)).unwrap();
+    let sum = sum.split_whitespace().next().unwrap();
+    assert!(
+        formula.contains(&format!(
+            "url \"https://github.com/jeffujioka/senna/releases/download/v0.1.1/{archive}\"\n      \
+             sha256 \"{sum}\"\n"
+        )),
+        "{formula}"
+    );
+    assert!(
+        !formula
+            .lines()
+            .any(|line| line.trim_start().starts_with("version ")),
+        "{formula}"
+    );
+}
+
+/// The build job's `run` steps for the host's entry, but its tests and
+/// installs, run on a fresh clone of a [`CrateRepo`]'s HEAD.
+struct HostBuild {
+    /// Holds the clone and the [`gh_stand_in`].
+    scratch: TempDir,
+    /// The clone, the build's workspace, with the archive beside its
+    /// `.sha256`.
+    clone: PathBuf,
+    /// The PATH with the gh stand-in first.
+    path: String,
+    /// The gh stand-in's log.
+    log: PathBuf,
+    tag: String,
+    /// The name of the host's archive.
+    archive: String,
+}
+
+impl HostBuild {
+    /// The gh calls so far once the publish job's step has run with `LATEST`.
+    fn published(&self, latest: &str) -> String {
+        let workflow = workflow("release.yml");
+        let ran = run_step(
+            publish_step(&workflow)["run"].as_str().unwrap(),
+            self.scratch.path(),
+            &[("PATH", &self.path), ("TAG", &self.tag), ("LATEST", latest)],
+        );
+        assert!(ran.status.success(), "{ran:?}");
+        fs::read_to_string(&self.log).unwrap()
+    }
+}
+
+/// The [`HostBuild`] of `repo`'s HEAD under `tag`, the tag job's `rc` as
+/// `rc`. The set step runs only for an RC, the tag check always; the archive
+/// passes its checksum, its `senna --version` names `tag`'s version, and the
+/// archive and its checksum are uploaded to `tag`.
+fn host_build(repo: &CrateRepo, tag: &str, rc: &str) -> HostBuild {
     let scratch = TempDir::new().unwrap();
     let clone = scratch.path().join("senna");
     repo.git(&["clone", "-q", ".", clone.to_str().unwrap()]);
     let (bin, log) = gh_stand_in(scratch.path());
-    let path = format!("{}:{path}", bin.display());
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let env = [
         ("PATH", path.as_str()),
-        ("TAG", "v0.1.1-rc.1"),
+        ("TAG", tag),
         ("GITHUB_WORKSPACE", clone.to_str().unwrap()),
         ("CARGO_TARGET_DIR", "target"),
     ];
@@ -1537,7 +1667,8 @@ fn rc_pipeline_end_to_end() {
         .iter()
         .find(|entry| entry["target"].as_str() == Some(host.as_str()))
         .unwrap_or_else(|| panic!("a build entry for the host {host}"));
-    let entry = with_values(entry, &[("needs.tag.outputs.rc", "true")]);
+    let entry = with_values(entry, &[("needs.tag.outputs.rc", rc)]);
+    let mut named = Vec::new();
     for step in steps(build, &entry) {
         let Some(run) = step["run"].as_str() else {
             continue;
@@ -1548,9 +1679,12 @@ fn rc_pipeline_end_to_end() {
         }
         let ran = run_step(&run, &clone, &env);
         assert!(ran.status.success(), "{run}: {ran:?}");
+        named.extend(step["name"].as_str());
     }
+    assert_eq!(named.contains(&RC_SET), rc == "true", "{named:?}");
+    assert!(named.contains(&TAG_CHECK), "{named:?}");
 
-    let archive = format!("senna-v0.1.1-rc.1-{host}.tar.gz");
+    let archive = format!("senna-{tag}-{host}.tar.gz");
     let checked = run_step(&format!("shasum -a 256 -c {archive}.sha256"), &clone, &[]);
     assert!(checked.status.success(), "{checked:?}");
     let unpacked = scratch.path().join("unpacked");
@@ -1572,30 +1706,29 @@ fn rc_pipeline_end_to_end() {
     assert!(version.status.success(), "{version:?}");
     assert_eq!(
         String::from_utf8(version.stdout).unwrap(),
-        "senna 0.1.1-rc.1\n"
+        format!("senna {}\n", tag.strip_prefix('v').unwrap())
     );
-    let uploaded = format!("release upload v0.1.1-rc.1 {archive} {archive}.sha256 --clobber\n");
-    assert_eq!(fs::read_to_string(&log).unwrap(), uploaded);
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!("release upload {tag} {archive} {archive}.sha256 --clobber\n")
+    );
     let cloned = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(&clone)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8(cloned.stdout).unwrap(), head);
-
-    // The publish job: public, never the latest release.
-    let published = run_step(
-        workflow["jobs"]["publish"]["steps"][0]["run"]
-            .as_str()
-            .unwrap(),
-        scratch.path(),
-        &[("PATH", &path), ("TAG", "v0.1.1-rc.1"), ("LATEST", "false")],
-    );
-    assert!(published.status.success(), "{published:?}");
     assert_eq!(
-        fs::read_to_string(&log).unwrap(),
-        format!("{uploaded}release edit v0.1.1-rc.1 --draft=false --latest=false\n")
+        String::from_utf8(cloned.stdout).unwrap(),
+        repo.git(&["rev-parse", "HEAD"])
     );
+    HostBuild {
+        scratch,
+        clone,
+        path,
+        log,
+        tag: tag.to_owned(),
+        archive,
+    }
 }
 
 /// What the tag job's naming step writes to `GITHUB_OUTPUT` in `repo`, with
@@ -1857,11 +1990,15 @@ impl CrateRepo {
     }
 
     /// The `CHANGELOG.md` of the release PR that release-plz opens on HEAD,
-    /// compared with the `released` crate: its change made in the work tree.
-    fn release_pr(&self, released: &Path) -> String {
-        let output = Command::new("release-plz")
-            .args(["update", "--registry-manifest-path"])
-            .arg(released)
+    /// compared with the `released` crate when given, else with crates.io:
+    /// its change made in the work tree.
+    fn release_pr(&self, released: Option<&Path>) -> String {
+        let mut command = Command::new("release-plz");
+        command.arg("update");
+        if let Some(released) = released {
+            command.arg("--registry-manifest-path").arg(released);
+        }
+        let output = command
             .current_dir(self.path())
             .envs(GIT_ENV)
             .output()
@@ -2189,61 +2326,8 @@ fn stable_release_updates_the_tap() {
     let root = workspace.path();
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     std::os::unix::fs::symlink(manifest_dir.join("scripts"), root.join("scripts")).unwrap();
-    let sums = root.join("sums");
-    fs::create_dir(&sums).unwrap();
-    for target in RELEASE_TARGETS {
-        let archive = format!("senna-v1.2.3-{target}.tar.gz");
-        fs::write(
-            sums.join(format!("{archive}.sha256")),
-            format!("{}  {archive}\n", "a".repeat(64)),
-        )
-        .unwrap();
-    }
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git(&["init", "-q", "homebrew-tap"]);
-    git(&[
-        "-C",
-        "homebrew-tap",
-        "-c",
-        "user.name=tap",
-        "-c",
-        "user.email=tap@example.com",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "tap",
-    ]);
-    let commit = || {
-        let output = Command::new("bash")
-            .args(["-eo", "pipefail", "-c", &steps[committed]])
-            .current_dir(root)
-            .env("TAG", "v1.2.3")
-            .env("RUNNER_TEMP", root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "the commit step failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
+    let sums = tap_inputs(root, root, "v1.2.3");
+    let commit = || commit_formula(&steps[committed], root, root, "v1.2.3");
     commit();
     let formula = Command::new(manifest_dir.join("scripts/homebrew-formula.sh"))
         .arg("v1.2.3")
@@ -2256,7 +2340,12 @@ fn stable_release_updates_the_tap() {
         formula,
         "the rendered formula as Formula/senna.rb"
     );
-    let log = || git(&["-C", "homebrew-tap", "log", "--format=%an <%ae> %s"]);
+    let log = || {
+        tap_git(
+            root,
+            &["-C", "homebrew-tap", "log", "--format=%an <%ae> %s"],
+        )
+    };
     assert_eq!(
         log(),
         "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> \
@@ -2264,7 +2353,7 @@ fn stable_release_updates_the_tap() {
         "one commit of the formula by the actions bot"
     );
     assert_eq!(
-        git(&["-C", "homebrew-tap", "status", "--porcelain"]),
+        tap_git(root, &["-C", "homebrew-tap", "status", "--porcelain"]),
         "",
         "nothing left uncommitted"
     );
@@ -2272,6 +2361,77 @@ fn stable_release_updates_the_tap() {
     let before = log();
     commit();
     assert_eq!(log(), before, "no commit of an unchanged formula");
+}
+
+/// `<temp>/sums` holding a stand-in checksum for each of `tag`'s archives,
+/// returned, and a tap `homebrew-tap` in `workspace` with one commit `tap`.
+fn tap_inputs(workspace: &Path, temp: &Path, tag: &str) -> PathBuf {
+    let sums = temp.join("sums");
+    fs::create_dir(&sums).unwrap();
+    for target in RELEASE_TARGETS {
+        let archive = format!("senna-{tag}-{target}.tar.gz");
+        fs::write(
+            sums.join(format!("{archive}.sha256")),
+            format!("{}  {archive}\n", "a".repeat(64)),
+        )
+        .unwrap();
+    }
+    tap_git(workspace, &["init", "-q", "homebrew-tap"]);
+    tap_git(
+        workspace,
+        &[
+            "-C",
+            "homebrew-tap",
+            "-c",
+            "user.name=tap",
+            "-c",
+            "user.email=tap@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "tap",
+        ],
+    );
+    sums
+}
+
+/// The tap job's commit `step` run in `workspace` for `tag`, with
+/// `RUNNER_TEMP` at `temp`; the step must pass.
+fn commit_formula(step: &str, workspace: &Path, temp: &Path, tag: &str) {
+    let ran = run_step(
+        step,
+        workspace,
+        &[
+            ("TAG", tag),
+            ("RUNNER_TEMP", temp.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    assert!(
+        ran.status.success(),
+        "the commit step failed: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// git's stdout for `args` in `dir`, with no developer config; it must
+/// succeed.
+fn tap_git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
