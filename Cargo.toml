@@ -36,6 +36,9 @@ revision = ""
 extended-description = "senna encodes an image into 24-bit colour ANSI art and shows it, with system details, as a banner when a shell starts."
 section = "utils"
 priority = "optional"
+# The glibc the zigbuild target and the objdump check of the release
+# workflow pin, not the one cargo-deb would detect on the build runner.
+depends = "libc6 (>= 2.17)"
 assets = [
     ["target/release/senna", "usr/bin/", "755"],
     ["LICENSE", "usr/share/doc/senna/", "644"],

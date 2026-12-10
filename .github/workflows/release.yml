@@ -260,6 +260,19 @@ jobs:
         run: echo "DEB=senna_${TAG#v}_${{ matrix.deb }}.deb" >> "$GITHUB_ENV"
       - if: matrix.zig
         run: cargo deb --no-build --locked --target ${{ matrix.target }} --output "$DEB"
+      # The glibc the binary is built and checked against, and no other
+      # dependency: a .deb that says otherwise is never uploaded.
+      - if: matrix.zig
+        name: Check the .deb depends on glibc 2.17 alone
+        run: |
+          cd "$(mktemp -d)"
+          ar x "$GITHUB_WORKSPACE/$DEB"
+          tar -xf control.tar.*
+          depends=$(sed -n 's/^Depends: //p' control)
+          if [ "$depends" != 'libc6 (>= 2.17)' ]; then
+            echo "::error::$DEB depends on $depends, not libc6 (>= 2.17)"
+            exit 1
+          fi
       - if: matrix.zig
         run: shasum -a 256 "$DEB" > "$DEB.sha256"
       - if: matrix.zig

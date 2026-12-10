@@ -18,6 +18,9 @@ const RELEASE_TARGETS: [&str; 4] = [
 ];
 /// The release targets built against an old glibc rather than the runner's.
 const LINUX_TARGETS: [&str; 2] = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+/// The glibc the Linux binaries are built and checked against, and the
+/// glibc their `.deb` packages depend on.
+const GLIBC: &str = "2.17";
 /// The macOS runner label: GitHub's own alias, which never retires the way
 /// `macos-14` did on 2 November 2026.
 const MACOS_RUNNER: &str = "macos-latest";
@@ -31,6 +34,8 @@ const RC_SET: &str = "Set the RC version";
 const NAMING: &str = "Name the tag this push builds";
 /// The tag job's step that tags the pushed commit and drafts the release.
 const DRAFTING: &str = "Tag the pushed commit and draft its pre-release";
+/// The build's step that checks a `.deb` depends on glibc alone, at [`GLIBC`].
+const DEB_CHECK: &str = "Check the .deb depends on glibc 2.17 alone";
 
 #[test]
 #[ignore = "runs a full release build of senna through cargo install"]
@@ -290,13 +295,13 @@ fn release_builds_four_targets() {
                 "cargo-zigbuild at a pinned version",
             );
             let built = step(
-                &|step| step == format!("cargo zigbuild --release --locked --target {target}.2.17"),
-                "a release build against glibc 2.17",
+                &|step| {
+                    step == format!("cargo zigbuild --release --locked --target {target}.{GLIBC}")
+                },
+                "a release build against the pinned glibc",
             );
             let checked = step(
-                &|step| {
-                    step.contains("objdump -T") && step.contains("GLIBC_") && step.contains("2.17")
-                },
+                &|step| step.contains("objdump -T") && step.contains(&format!("GLIBC_{GLIBC}")),
                 "a check of the binary's glibc symbol versions",
             );
             // bash runs with pipefail, so a failed objdump fails the step.
@@ -2089,7 +2094,7 @@ fn linux_builds_ship_deb_packages() {
 
         let checked = step(
             &|step| step.contains("objdump -T"),
-            "the check of the glibc 2.17 binary",
+            &format!("the check of the glibc {GLIBC} binary"),
         );
         let installed = step(
             &|step| {
@@ -2208,6 +2213,273 @@ fn linux_builds_ship_deb_packages() {
             ["README.md", "usr/share/doc/senna/", "644"],
         ]
     );
+}
+
+#[test]
+#[ignore = "runs cargo-deb 3.8.0"]
+fn deb_declares_glibc_2_17() {
+    let depends = format!("libc6 (>= {GLIBC})");
+    let manifest: toml::Table =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(
+        manifest["package"]["metadata"]["deb"]
+            .get("depends")
+            .and_then(|depends| depends.as_str()),
+        Some(depends.as_str()),
+        "the .deb depends on the glibc the binary is built against"
+    );
+
+    // The glibc the binary is built and checked against.
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        if !LINUX_TARGETS.contains(&target) {
+            continue;
+        }
+        let steps = commands(build, entry);
+        assert!(
+            steps.iter().any(|step| step.starts_with("cargo zigbuild ")
+                && step.ends_with(&format!(" --target {target}.{GLIBC}"))),
+            "{target}: built against glibc {GLIBC} in {steps:#?}"
+        );
+        assert!(
+            steps.iter().any(
+                |step| step.contains("objdump -T") && step.contains(&format!("GLIBC_{GLIBC}"))
+            ),
+            "{target}: checked against GLIBC_{GLIBC} in {steps:#?}"
+        );
+    }
+
+    let (dir, deb) = built_deb("v0.1.1", false);
+    assert_eq!(
+        deb.file_name().and_then(|name| name.to_str()),
+        Some("senna_0.1.1_amd64.deb")
+    );
+    assert_eq!(deb_field(&deb, "Depends"), depends);
+    let checked = deb_check(dir.path(), "senna_0.1.1_amd64.deb");
+    assert!(checked.status.success(), "the check failed: {checked:?}");
+}
+
+#[test]
+fn newer_glibc_dependency_stops_the_release() {
+    // The check stands between the .deb and everything that ships it.
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        if !LINUX_TARGETS.contains(&target) {
+            continue;
+        }
+        let configs = steps(build, entry);
+        let position = |wanted: &dyn Fn(&Yaml) -> bool, what: &str| {
+            configs
+                .iter()
+                .position(|config| wanted(config))
+                .unwrap_or_else(|| panic!("{target}: {what} in {configs:#?}"))
+        };
+        let run = |config: &Yaml| config["run"].as_str().unwrap_or_default().to_owned();
+        let packed = position(&|config| run(config).starts_with("cargo deb "), "cargo deb");
+        let checked = position(
+            &|config| config["name"].as_str() == Some(DEB_CHECK),
+            "the .deb's check",
+        );
+        let summed = position(
+            &|config| run(config).starts_with("shasum -a 256 \"$DEB\""),
+            "the .deb's checksum",
+        );
+        let attested = position(
+            &|config| config["with"]["subject-path"].as_str() == Some("${{ env.DEB }}"),
+            "the .deb's attestation",
+        );
+        let uploaded = position(
+            &|config| run(config).starts_with("gh release upload") && run(config).contains("$DEB"),
+            "the .deb's upload",
+        );
+        assert!(
+            packed < checked && checked < summed && checked < attested && checked < uploaded,
+            "{target}: the .deb is checked after cargo deb, before it ships"
+        );
+    }
+
+    let dir = TempDir::new().unwrap();
+    hand_made_deb(dir.path(), "newer.deb", "libc6 (>= 2.34)");
+    let checked = deb_check(dir.path(), "newer.deb");
+    assert!(!checked.status.success(), "the check passed: {checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout)
+            .contains("::error::newer.deb depends on libc6 (>= 2.34), not libc6 (>= 2.17)"),
+        "{checked:?}"
+    );
+
+    hand_made_deb(dir.path(), "pinned.deb", "libc6 (>= 2.17)");
+    let checked = deb_check(dir.path(), "pinned.deb");
+    assert!(checked.status.success(), "the check failed: {checked:?}");
+}
+
+#[test]
+fn a_deb_with_another_dependency_stops_the_release() {
+    let dir = TempDir::new().unwrap();
+    hand_made_deb(dir.path(), "other.deb", "libc6 (>= 2.17), libgcc-s1");
+    let checked = deb_check(dir.path(), "other.deb");
+    assert!(!checked.status.success(), "the check passed: {checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout).contains(
+            "::error::other.deb depends on libc6 (>= 2.17), libgcc-s1, not libc6 (>= 2.17)"
+        ),
+        "{checked:?}"
+    );
+}
+
+#[test]
+#[ignore = "runs cargo-deb 3.8.0"]
+fn rc_deb_carries_debian_prerelease_version() {
+    let (_dir, deb) = built_deb("v0.1.2-rc.1", true);
+    assert_eq!(
+        deb.file_name().and_then(|name| name.to_str()),
+        Some("senna_0.1.2-rc.1_amd64.deb")
+    );
+    assert_eq!(deb_field(&deb, "Version"), "0.1.2~rc.1");
+}
+
+/// The `.deb` the x86_64-unknown-linux-gnu build makes for `tag`, an RC when
+/// `rc`, and the temporary copy of the crate it is made in: the entry's set
+/// step (when `rc`), naming step and `cargo deb` step run on a placeholder
+/// binary, with a `strip` and an `objcopy` that do nothing.
+fn built_deb(tag: &str, rc: bool) -> (TempDir, PathBuf) {
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+    let dir = TempDir::new().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for entry in [
+        "src",
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "LICENSE",
+        "scripts",
+    ] {
+        copy_tree(&root.join(entry), &dir.path().join(entry));
+    }
+    fs::create_dir(dir.path().join(".cargo")).unwrap();
+    fs::write(
+        dir.path().join(".cargo/config.toml"),
+        format!(
+            "[target.{TARGET}]\nstrip = {{ path = \"true\" }}\nobjcopy = {{ path = \"true\" }}\n"
+        ),
+    )
+    .unwrap();
+    let release = dir.path().join("target").join(TARGET).join("release");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(release.join("senna"), "a placeholder binary\n").unwrap();
+
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    let entry = build["strategy"]["matrix"]["include"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["target"].as_str() == Some(TARGET))
+        .unwrap_or_else(|| panic!("a build entry for {TARGET}"));
+    let entry = with_values(
+        entry,
+        &[("needs.tag.outputs.rc", if rc { "true" } else { "false" })],
+    );
+    let github_env = dir.path().join("github-env");
+    let workspace = dir.path().to_str().unwrap();
+    let mut ran = 0;
+    for step in steps(build, &entry) {
+        let Some(run) = step["run"].as_str() else {
+            continue;
+        };
+        let run = with_matrix(run, &entry);
+        if step["name"].as_str() != Some(RC_SET)
+            && !run.contains("DEB=")
+            && !run.starts_with("cargo deb ")
+        {
+            continue;
+        }
+        // GITHUB_ENV's lines reach the steps after the one that wrote them.
+        let written = fs::read_to_string(&github_env).unwrap_or_default();
+        let mut env = vec![
+            ("TAG", tag),
+            ("GITHUB_ENV", github_env.to_str().unwrap()),
+            ("GITHUB_WORKSPACE", workspace),
+            ("CARGO_TARGET_DIR", "target"),
+        ];
+        env.extend(written.lines().filter_map(|line| line.split_once('=')));
+        let output = run_step(&run, dir.path(), &env);
+        assert!(output.status.success(), "{run}: {output:?}");
+        ran += 1;
+    }
+    assert_eq!(
+        ran,
+        if rc { 3 } else { 2 },
+        "the set, naming and cargo deb steps"
+    );
+    let written = fs::read_to_string(&github_env).unwrap();
+    let deb = written
+        .lines()
+        .find_map(|line| line.strip_prefix("DEB="))
+        .expect("the .deb's name");
+    let deb = dir.path().join(deb);
+    assert!(deb.is_file(), "{} is made", deb.display());
+    (dir, deb)
+}
+
+/// The `field` of the `control` file that `ar x` and `tar -xf` take out of
+/// `deb`'s `control.tar.*`.
+fn deb_field(deb: &Path, field: &str) -> String {
+    let dir = TempDir::new().unwrap();
+    let unpacked = run_step(
+        "ar x \"$DEB\" && tar -xf control.tar.*",
+        dir.path(),
+        &[("DEB", deb.to_str().unwrap())],
+    );
+    assert!(unpacked.status.success(), "{unpacked:?}");
+    let control = fs::read_to_string(dir.path().join("control")).unwrap();
+    control
+        .lines()
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(": "))
+        .unwrap_or_else(|| panic!("a {field} field in {control}"))
+        .to_owned()
+}
+
+/// A `.deb` `name` in `dir` made by hand with `ar rc`: senna 0.1.1, depending
+/// on `depends`, with no files. `S` leaves out the symbol table that macOS's
+/// ar would make in place of the members.
+fn hand_made_deb(dir: &Path, name: &str, depends: &str) {
+    let parts = TempDir::new().unwrap();
+    fs::write(parts.path().join("debian-binary"), "2.0\n").unwrap();
+    fs::write(
+        parts.path().join("control"),
+        format!("Package: senna\nVersion: 0.1.1\nDepends: {depends}\n"),
+    )
+    .unwrap();
+    let made = run_step(
+        "tar -czf control.tar.gz ./control \
+         && tar -czf data.tar.gz -T /dev/null \
+         && ar rcS \"$DEB\" debian-binary control.tar.gz data.tar.gz",
+        parts.path(),
+        &[("DEB", dir.join(name).to_str().unwrap())],
+    );
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// The build's `.deb` check, run on the `.deb` `name` in `dir` as the build
+/// runs it on its own.
+fn deb_check(dir: &Path, name: &str) -> Output {
+    let workflow = workflow("release.yml");
+    let check = step_named(build_job(&workflow), DEB_CHECK)["run"]
+        .as_str()
+        .unwrap();
+    run_step(
+        check,
+        dir,
+        &[("DEB", name), ("GITHUB_WORKSPACE", dir.to_str().unwrap())],
+    )
 }
 
 #[test]
