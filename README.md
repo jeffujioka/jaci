@@ -52,18 +52,20 @@ sudo apt install ./senna_<version>_<arch>.deb
 Each [release](https://github.com/jeffujioka/senna/releases) also ships a
 `senna-<tag>-<target>.tar.gz` archive, with a `.sha256` checksum beside it, for
 `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` and
-`aarch64-unknown-linux-gnu`. Download the one for your machine, then unpack it and move `senna`
-onto your `PATH`:
-
-```sh
-tar -xzf senna-<tag>-<target>.tar.gz
-mv senna ~/.local/bin/
-```
-
-To check the archive first, against its checksum and its build attestation:
+`aarch64-unknown-linux-gnu`. Download the one for your machine and its `.sha256` into one
+folder. Then, in the folder that holds both files, check the archive, unpack it and move
+`senna` onto your `PATH`:
 
 ```sh
 shasum -a 256 -c senna-<tag>-<target>.tar.gz.sha256
+tar -xzf senna-<tag>-<target>.tar.gz
+mkdir -p ~/.local/bin
+mv senna ~/.local/bin/
+```
+
+To also check the archive's build attestation:
+
+```sh
 gh attestation verify senna-<tag>-<target>.tar.gz --repo jeffujioka/senna
 ```
 
