@@ -17,6 +17,9 @@ const RELEASE_TARGETS: [&str; 4] = [
 ];
 /// The release targets built against an old glibc rather than the runner's.
 const LINUX_TARGETS: [&str; 2] = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+/// The macOS runner label: GitHub's own alias, which never retires the way
+/// `macos-14` did on 2 November 2026.
+const MACOS_RUNNER: &str = "macos-latest";
 /// The release's tag, as a workflow run step names it.
 const TAG: &str = "\"$GITHUB_REF_NAME\"";
 
@@ -78,7 +81,7 @@ fn ci_checks_every_push_and_pull_request() {
     let check = jobs.values().next().unwrap();
     assert_eq!(check["runs-on"].as_str(), Some("${{ matrix.runner }}"));
     let runners = strings(&check["strategy"]["matrix"]["runner"]);
-    assert_eq!(runners, ["ubuntu-latest", "macos-14"]);
+    assert_eq!(runners, ["ubuntu-latest", MACOS_RUNNER]);
 
     for runner in runners {
         let mut entry = yaml_rust2::yaml::Hash::new();
@@ -231,6 +234,13 @@ fn tagged_release_builds_four_targets() {
                 entry["native"].as_bool(),
                 Some(true),
                 "{target}: the arm runner matches the target, so it is tested"
+            );
+        }
+        if target.ends_with("-apple-darwin") {
+            assert_eq!(
+                entry["runner"].as_str(),
+                Some(MACOS_RUNNER),
+                "{target}: built on a macOS runner label that GitHub still serves"
             );
         }
         let built = if LINUX_TARGETS.contains(&target) {

@@ -39,11 +39,11 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
             native: true
             zig: false
           - target: x86_64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
             native: false
             zig: false
           # Built against glibc 2.17 with zig, so they run on old distributions.
