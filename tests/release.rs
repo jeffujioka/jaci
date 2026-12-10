@@ -3113,14 +3113,19 @@ fn crate_package_holds_only_build_files() {
     }
 }
 
-#[test]
-fn readme_lists_every_install_way() {
+/// The README's `## Install` section, up to the next `## ` heading.
+fn readme_install_section() -> String {
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
     let (_, install) = readme
         .split_once("\n## Install\n")
         .expect("an Install section");
-    let install = install.split("\n## ").next().unwrap();
+    install.split("\n## ").next().unwrap().to_string()
+}
+
+#[test]
+fn readme_lists_every_install_way() {
+    let install = readme_install_section();
 
     for wanted in [
         "brew install jeffujioka/tap/senna",
@@ -3141,4 +3146,30 @@ fn readme_lists_every_install_way() {
             "the Install section names {target}"
         );
     }
+}
+
+#[test]
+fn readme_checks_the_archive_before_unpacking() {
+    let install = readme_install_section();
+    let at = |wanted: &str| {
+        install
+            .find(wanted)
+            .unwrap_or_else(|| panic!("the Install section holds {wanted:?}"))
+    };
+
+    let folder = at("in the folder that holds both files");
+    let check = at("shasum -a 256 -c senna-<tag>-<target>.tar.gz.sha256");
+    let unpack = at("tar -xzf");
+    assert!(
+        folder < check,
+        "the Install section says where to run the checksum before it runs it"
+    );
+    assert!(
+        check < unpack,
+        "the Install section checks the archive before unpacking it"
+    );
+    assert!(
+        at("mkdir -p ~/.local/bin") < at("mv senna ~/.local/bin/"),
+        "the Install section creates ~/.local/bin before moving senna there"
+    );
 }
