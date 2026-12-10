@@ -1654,6 +1654,89 @@ fn stable_pipeline_end_to_end() {
     );
 }
 
+#[test]
+#[ignore = "runs a release build and cargo-deb 3.8.0"]
+fn install_from_release_assets_end_to_end() {
+    // The host's archive and its checksum, as the build job uploads them.
+    let repo = CrateRepo::new("0.1.1");
+    let build = host_build(&repo, "v0.1.1", "false");
+    let host = host_target();
+    let install = readme_install_section();
+    let block = install
+        .split("```sh\n")
+        .skip(1)
+        .filter_map(|part| part.split_once("```").map(|(block, _)| block))
+        .find(|block| block.contains("tar -xzf"))
+        .expect("an sh block that unpacks the archive")
+        .replace("<tag>", "v0.1.1")
+        .replace("<target>", &host);
+    let install_in = |dir: &Path, home: &Path| {
+        Command::new("sh")
+            .args(["-e", "-c", &block])
+            .current_dir(dir)
+            .env("HOME", home)
+            .output()
+            .unwrap()
+    };
+
+    // The README's steps, in the folder holding both files.
+    let home = TempDir::new().unwrap();
+    let installed = install_in(&build.clone, home.path());
+    assert!(installed.status.success(), "{block}: {installed:?}");
+    let version = Command::new(home.path().join(".local/bin/senna"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success(), "{version:?}");
+    assert_eq!(String::from_utf8(version.stdout).unwrap(), "senna 0.1.1\n");
+
+    // An archive with one byte changed is never unpacked.
+    let archive = &build.archive;
+    let checksum = format!("{archive}.sha256");
+    let tampered = TempDir::new().unwrap();
+    fs::copy(build.clone.join(&checksum), tampered.path().join(&checksum)).unwrap();
+    let mut bytes = fs::read(build.clone.join(archive)).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(tampered.path().join(archive), bytes).unwrap();
+    let home = TempDir::new().unwrap();
+    let refused = install_in(tampered.path(), home.path());
+    assert!(!refused.status.success(), "{block}: {refused:?}");
+    assert!(!tampered.path().join("senna").exists(), "{refused:?}");
+    assert!(
+        !home.path().join(".local/bin/senna").exists(),
+        "{refused:?}"
+    );
+
+    // The RC's .deb passes the build's check and its checksum, carrying the
+    // Debian pre-release version and the glibc dependency.
+    let (dir, deb) = built_deb("v0.1.2-rc.1", true);
+    let name = deb.file_name().unwrap().to_str().unwrap();
+    let checked = deb_check(dir.path(), name);
+    assert!(checked.status.success(), "the check failed: {checked:?}");
+    let workflow = workflow("release.yml");
+    let summing = build_job(&workflow)["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find_map(|step| {
+            step["run"]
+                .as_str()
+                .filter(|run| run.starts_with("shasum -a 256 \"$DEB\""))
+        })
+        .expect("the .deb's checksum step");
+    let summed = run_step(summing, dir.path(), &[("DEB", name)]);
+    assert!(summed.status.success(), "{summed:?}");
+    let verified = run_step(
+        "shasum -a 256 -c \"$DEB.sha256\"",
+        dir.path(),
+        &[("DEB", name)],
+    );
+    assert!(verified.status.success(), "{verified:?}");
+    assert_eq!(deb_field(&deb, "Version"), "0.1.2~rc.1");
+    assert_eq!(deb_field(&deb, "Depends"), format!("libc6 (>= {GLIBC})"));
+}
+
 /// The build job's `run` steps for the host's entry, but its tests and
 /// installs, run on a fresh clone of a [`CrateRepo`]'s HEAD.
 struct HostBuild {
