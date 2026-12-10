@@ -870,7 +870,7 @@ fn rc_leaves_crates_io_alone() {
 #[test]
 fn rc_leaves_the_tap_alone() {
     let workflow = workflow("release.yml");
-    let (_, homebrew) = tap_job(&workflow);
+    let homebrew = tap_job(&workflow);
     assert!(needs(homebrew).contains(&"publish"), "after the publish");
     assert!(
         homebrew["if"].as_str().is_some_and(|condition| condition
@@ -2097,12 +2097,11 @@ fn formula_names_each_archive_with_its_checksum() {
 }
 
 #[test]
-fn published_release_updates_the_tap() {
+fn stable_release_updates_the_tap() {
     let workflow = workflow("release.yml");
-    let (job_name, homebrew) = tap_job(&workflow);
-    let token_set = with_values(&Yaml::Null, &[("steps.tap.outputs.set", "true")]);
-    let configs = steps(homebrew, &token_set);
-    let steps = commands(homebrew, &token_set);
+    let homebrew = tap_job(&workflow);
+    let configs = steps(homebrew, &Yaml::Null);
+    let steps = commands(homebrew, &Yaml::Null);
     let step = |wanted: &dyn Fn(&Yaml, &str) -> bool, what: &str| {
         configs
             .iter()
@@ -2113,6 +2112,22 @@ fn published_release_updates_the_tap() {
     let checkout_of = |config: &Yaml, step: &str, repository: Option<&str>| {
         step.starts_with("actions/checkout@") && config["with"]["repository"].as_str() == repository
     };
+
+    // The App's token for the tap alone, minted before anything reads it.
+    let token = configs[0];
+    assert_eq!(token["id"].as_str(), Some("token"));
+    assert_eq!(
+        token["uses"].as_str(),
+        Some("actions/create-github-app-token@v2")
+    );
+    let with = &token["with"];
+    assert_eq!(with["app-id"].as_str(), Some("${{ secrets.APP_ID }}"));
+    assert_eq!(
+        with["private-key"].as_str(),
+        Some("${{ secrets.APP_PRIVATE_KEY }}")
+    );
+    assert_eq!(with["owner"].as_str(), Some("jeffujioka"));
+    assert_eq!(with["repositories"].as_str(), Some("homebrew-tap"));
 
     // The release's archive checksums alone, not the .deb's.
     let senna = step(
@@ -2138,8 +2153,8 @@ fn published_release_updates_the_tap() {
     );
     assert_eq!(
         configs[tap]["with"]["token"].as_str(),
-        Some("${{ secrets.HOMEBREW_TAP_TOKEN }}"),
-        "the tap checked out with its token"
+        Some("${{ steps.token.outputs.token }}"),
+        "the tap checked out with the App's token"
     );
     let committed = step(
         &|_, step| step.contains(&format!("scripts/homebrew-formula.sh {TAG} ")),
@@ -2154,40 +2169,15 @@ fn published_release_updates_the_tap() {
         "git -C homebrew-tap push \
          \"https://x-access-token:$TAP_TOKEN@github.com/jeffujioka/homebrew-tap.git\" HEAD"
     );
+    assert_eq!(
+        configs[pushed]["env"]["TAP_TOKEN"].as_str(),
+        Some("${{ steps.token.outputs.token }}"),
+        "pushed with the App's token"
+    );
     assert!(
         senna < committed && downloaded < committed && tap < committed && committed < pushed,
         "the formula is rendered into the tap from the checksums, then pushed"
     );
-
-    // Only the tap's checkout and push get the token: elsewhere it is read
-    // alone as whether it is set.
-    for (name, job) in workflow["jobs"].as_hash().unwrap() {
-        for (index, config) in job["steps"].as_vec().unwrap().iter().enumerate() {
-            let holds_token = ["env", "with"].iter().any(|key| {
-                config[*key]
-                    .as_hash()
-                    .into_iter()
-                    .flatten()
-                    .any(|(_, value)| {
-                        value.as_str().is_some_and(|value| {
-                            value.contains("secrets.HOMEBREW_TAP_TOKEN")
-                                && value != "${{ secrets.HOMEBREW_TAP_TOKEN != '' }}"
-                        })
-                    })
-            });
-            let pushes = name.as_str() == Some(job_name)
-                && [tap, pushed]
-                    .iter()
-                    .any(|at| std::ptr::eq(configs[*at], config));
-            assert_eq!(holds_token, pushes, "{name:?} step {index}: {config:?}");
-            assert!(
-                config["run"]
-                    .as_str()
-                    .is_none_or(|run| !run.contains("secrets.")),
-                "{name:?} step {index}: no secret in a script"
-            );
-        }
-    }
 
     // The commit step, run in a workspace of senna's script, the checksums
     // and a checked-out tap.
@@ -2281,69 +2271,117 @@ fn published_release_updates_the_tap() {
 }
 
 #[test]
-fn unset_tap_token_skips_the_tap_update() {
+fn unset_app_credentials_skip_the_tap_update() {
     let workflow = workflow("release.yml");
-    let (_, homebrew) = tap_job(&workflow);
-    assert!(
-        homebrew["if"]
-            .as_str()
-            .is_some_and(|condition| !condition.contains("secrets."))
-            && homebrew["continue-on-error"].is_badvalue(),
-        "the job runs, and passes, whatever the secret"
-    );
-
-    // The first step reads whether the token is set; every other step runs
-    // on that alone.
-    let all = homebrew["steps"].as_vec().unwrap();
-    let check = &all[0];
-    assert_eq!(check["id"].as_str(), Some("tap"));
-    assert!(check["if"].is_badvalue(), "the check always runs");
+    let homebrew = tap_job(&workflow);
+    assert_eq!(needs(homebrew), ["release", "tag", "publish"]);
     assert_eq!(
-        check["env"]["TOKEN_SET"].as_str(),
-        Some("${{ secrets.HOMEBREW_TAP_TOKEN != '' }}")
+        homebrew["if"].as_str(),
+        Some("needs.tag.outputs.rc == 'false' && needs.release.outputs.app == 'true'"),
+        "a stable release with the App's secrets set alone"
     );
-    for (index, step) in all.iter().enumerate().skip(1) {
-        assert_eq!(
-            step["if"].as_str(),
-            Some("steps.tap.outputs.set == 'true'"),
-            "step {index} runs only with the token set"
+    assert!(
+        homebrew["continue-on-error"].is_badvalue(),
+        "a failed update fails the run"
+    );
+    for (index, step) in homebrew["steps"].as_vec().unwrap().iter().enumerate() {
+        assert!(
+            step["if"].is_badvalue() && step["continue-on-error"].is_badvalue(),
+            "step {index} runs, and must pass, whenever the job does: {step:?}"
         );
     }
-    let unset = steps(
-        homebrew,
-        &with_values(&Yaml::Null, &[("steps.tap.outputs.set", "false")]),
-    );
-    assert_eq!(unset.len(), 1, "the check alone runs with the token unset");
 
-    let run_check = |token_set: &str| {
-        let scratch = TempDir::new().unwrap();
-        let outputs = scratch.path().join("outputs");
-        let output = Command::new("bash")
-            .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
-            .env("TOKEN_SET", token_set)
-            .env("GITHUB_OUTPUT", &outputs)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "the check passes on {token_set}");
-        (
-            fs::read_to_string(&outputs).unwrap(),
-            String::from_utf8(output.stdout).unwrap(),
-        )
-    };
-    let (outputs, stdout) = run_check("false");
-    assert_eq!(outputs, "set=false\n");
+    // The release job names the App unset in a notice, and passes.
+    let release = &workflow["jobs"]["release"];
+    assert_eq!(
+        release["outputs"]["app"].as_str(),
+        Some("${{ steps.secrets.outputs.app }}")
+    );
+    let scratch = TempDir::new().unwrap();
+    let (outputs, stdout) = step_outputs(
+        step_with_id(release, "secrets"),
+        scratch.path(),
+        &[("CARGO_SET", "true"), ("APP_SET", "false")],
+    );
+    assert_eq!(outputs, "cargo=true\napp=false\n");
     assert!(
-        stdout.starts_with("::notice::") && stdout.contains("HOMEBREW_TAP_TOKEN"),
+        stdout.starts_with("::notice::")
+            && stdout.contains("APP_ID")
+            && stdout.contains("APP_PRIVATE_KEY")
+            && stdout.contains("Homebrew tap"),
         "a notice of the skipped update: {stdout:?}"
     );
-    let (outputs, stdout) = run_check("true");
-    assert_eq!(outputs, "set=true\n");
-    assert_eq!(stdout, "", "no notice with the token set");
 }
 
-/// The job of `workflow` that needs the one publishing the release, and its
-/// name.
-fn tap_job(workflow: &Yaml) -> (&str, &Yaml) {
+#[test]
+fn secrets_reach_only_their_steps() {
+    const APP_SET: &str = "${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}";
+    const CARGO_SET: &str = "${{ secrets.CARGO_REGISTRY_TOKEN != '' }}";
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    for entry in fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let file = entry.file_name().into_string().unwrap();
+        let text = fs::read_to_string(entry.path()).unwrap();
+        assert!(!text.contains("HOMEBREW_TAP_TOKEN"), "{file}");
+        let workflow = workflow(&file);
+        // The secrets each step's env and with may read.
+        let mut reached = 0;
+        for (job, config) in workflow["jobs"].as_hash().unwrap() {
+            for (index, step) in config["steps"].as_vec().unwrap().iter().enumerate() {
+                let at = format!("{file} {job:?} step {index}");
+                assert!(
+                    step["run"]
+                        .as_str()
+                        .is_none_or(|run| secret_reads(run) == 0),
+                    "{at}: no secret in a script"
+                );
+                let id = step["id"].as_str();
+                let mints = step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/create-github-app-token@"));
+                for key in ["env", "with"] {
+                    for (name, value) in step[key].as_hash().into_iter().flatten() {
+                        let (name, value) = (name.as_str().unwrap(), value.as_str().unwrap_or(""));
+                        if secret_reads(value) == 0 {
+                            continue;
+                        }
+                        let reaches = match (id, key, name, value) {
+                            (Some("secrets"), "env", "APP_SET", APP_SET)
+                            | (Some("secrets"), "env", "CARGO_SET", CARGO_SET)
+                            | (
+                                Some("registry"),
+                                "env",
+                                "CARGO_REGISTRY_TOKEN",
+                                "${{ secrets.CARGO_REGISTRY_TOKEN }}",
+                            ) => true,
+                            (_, "with", "app-id", "${{ secrets.APP_ID }}")
+                            | (_, "with", "private-key", "${{ secrets.APP_PRIVATE_KEY }}") => mints,
+                            _ => false,
+                        };
+                        assert!(reaches, "{at}: {key}.{name} = {value}");
+                        reached += secret_reads(value);
+                    }
+                }
+            }
+        }
+        // No other secret anywhere: not in a workflow's or a job's env, an
+        // `if` or a script.
+        assert_eq!(secret_reads(&text), reached, "{file}: a secret elsewhere");
+    }
+}
+
+/// How many secrets `text` reads: each `secrets.` that is not the end of a
+/// longer name, such as `steps.secrets.outputs`.
+fn secret_reads(text: &str) -> usize {
+    text.match_indices("secrets.")
+        .filter(|(at, _)| {
+            !text[..*at].ends_with(|c: char| c == '.' || c == '_' || c.is_ascii_alphanumeric())
+        })
+        .count()
+}
+
+/// The job of `workflow` that needs the one publishing the release.
+fn tap_job(workflow: &Yaml) -> &Yaml {
     let jobs = workflow["jobs"].as_hash().unwrap();
     let (publish, _) = jobs
         .iter()
@@ -2355,11 +2393,9 @@ fn tap_job(workflow: &Yaml) -> (&str, &Yaml) {
         })
         .expect("a job that publishes the release");
     let publish = publish.as_str().unwrap();
-    let (name, job) = jobs
-        .iter()
-        .find(|(_, job)| needs(job).contains(&publish))
-        .expect("a job after the publish");
-    (name.as_str().unwrap(), job)
+    jobs.values()
+        .find(|job| needs(job).contains(&publish))
+        .expect("a job after the publish")
 }
 
 /// The jobs `job` needs: its `needs`, a name or a list of them.
