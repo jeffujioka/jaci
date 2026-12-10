@@ -1,0 +1,6 @@
+# release-plz proposes the next version in its release PR and releases it
+# when that PR merges; scripts/rc-tag.sh names the RCs in between.
+[workspace]
+release_always = false
+git_release_draft = true
+git_release_type = "auto"

@@ -21,7 +21,7 @@ jobs:
       - name: Check the tag is v<Cargo.toml's version>
         # The [package] table's version, not a dependency's.
         run: |
-          version=$(awk -F '"' '/^\[/ { package = $0 == "[package]" } package && /^version *=/ { print $2; exit }' Cargo.toml)
+          version=$(scripts/crate-version.sh)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::The tag $GITHUB_REF_NAME is not v$version, Cargo.toml's version"
             exit 1
