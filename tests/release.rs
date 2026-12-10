@@ -1190,11 +1190,9 @@ fn unset_app_credentials_skip_the_release_pr() {
         &[("CARGO_SET", "true"), ("APP_SET", "false")],
     );
     assert_eq!(outputs, "cargo=true\napp=false\n");
-    assert!(
-        stdout.starts_with("::notice::")
-            && stdout.contains("APP_ID")
-            && stdout.contains("APP_PRIVATE_KEY"),
-        "a notice of the skipped release PR: {stdout:?}"
+    assert_eq!(
+        stdout,
+        "::notice::APP_ID or APP_PRIVATE_KEY is not set, so the release PR and the Homebrew tap are not updated\n"
     );
     let (outputs, stdout) = step_outputs(
         secrets,

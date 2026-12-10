@@ -48,7 +48,7 @@ jobs:
           echo "cargo=$CARGO_SET" >> "$GITHUB_OUTPUT"
           echo "app=$APP_SET" >> "$GITHUB_OUTPUT"
           if [ "$APP_SET" != true ]; then
-            echo "::notice::APP_ID or APP_PRIVATE_KEY is not set, so no release PR is opened or updated"
+            echo "::notice::APP_ID or APP_PRIVATE_KEY is not set, so the release PR and the Homebrew tap are not updated"
           fi
       # The first publish of a crate needs a registry token.
       - id: registry
