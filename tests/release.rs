@@ -1321,7 +1321,7 @@ fn merged_fix_updates_the_release_pr() {
         ("0.1.2".to_owned(), "0.1.2".to_owned())
     );
     let section = changelog_section(&changelog, "0.1.2");
-    assert!(section.contains("keep the banner width"), "{changelog}");
+    assert!(section.contains("Keep the banner width"), "{changelog}");
 }
 
 #[test]
@@ -1348,7 +1348,43 @@ fn ordinary_merge_makes_no_stable_release() {
         ("0.1.2".to_owned(), "0.1.2".to_owned())
     );
     let section = changelog_section(&changelog, "0.1.2");
-    assert!(section.contains("add a flag"), "{changelog}");
+    assert!(section.contains("Add a flag"), "{changelog}");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn release_pr_lists_only_what_users_notice() {
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    let released = repo.released("v0.1.1");
+    repo.change("src/main.rs", "perf(banner): draw the art once");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    repo.change("src/main.rs", "feat(cli): show a sample of each style");
+    repo.change("README.md", "feat: add a flag\n\nchangelog: skip");
+    repo.change("src/main.rs", "refactor(compose): split the layout");
+    repo.change("README.md", "docs(readme): fix a typo");
+    repo.change("src/main.rs", "test: cover the panel");
+    repo.change(".github/workflows/ci.yml", "ci: cache the toolchain");
+    repo.change("README.md", "chore: bump a dependency");
+
+    let changelog = repo.release_pr(Some(&released));
+    let section = changelog_section(&changelog, "0.1.2");
+    let lines: Vec<&str> = section
+        .lines()
+        .filter(|line| line.starts_with('#') || line.starts_with('-'))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "### Added",
+            "- Show a sample of each style",
+            "### Fixed",
+            "- Keep the banner width",
+            "### Faster",
+            "- Draw the art once",
+        ],
+        "{changelog}"
+    );
 }
 
 /// The `## [<version>]` section of `changelog`, up to the next section.

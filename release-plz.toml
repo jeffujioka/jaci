@@ -4,3 +4,25 @@
 release_always = false
 git_release_draft = true
 git_release_type = "auto"
+
+# The changelog, and each GitHub release's notes, list only what users notice:
+# features, fixes and speed-ups, without scopes. A commit with the footer
+# `changelog: skip` stays out. Polish the wording in the release PR itself.
+[changelog]
+commit_parsers = [
+  { footer = "^changelog: ?skip", skip = true },
+  { message = '^feat(\(.*\))?!?:', group = "<!-- 0 -->Added" },
+  { message = '^fix(\(.*\))?!?:', group = "<!-- 1 -->Fixed" },
+  { message = '^perf(\(.*\))?!?:', group = "<!-- 2 -->Faster" },
+  { message = ".*", skip = true },
+]
+# The `<!-- n -->` prefixes order the groups; striptags drops them.
+body = """
+## [{{ version }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | upper_first }}
+{%- endfor %}
+{% endfor %}
+"""
