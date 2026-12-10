@@ -1,8 +1,16 @@
 name: Release
 
+# Every push to main publishes the release candidate it names, or nothing
+# when release-plz proposes no release. No tag, button or event starts it.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+
+# One run at a time, so two runs never claim the same RC number: the next
+# push's run waits until this one ends.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -11,30 +19,54 @@ permissions:
   attestations: write
 
 jobs:
-  draft:
+  tag:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      rc: ${{ steps.tag.outputs.rc }}
     steps:
       - uses: actions/checkout@v4
-        # No token in .git/config; the check below reads Cargo.toml alone.
+        # Every tag, for the count of RC tags; no token in .git/config.
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Check the tag is v<Cargo.toml's version>
-        # The [package] table's version, not a dependency's.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: release-plz@0.5.0
+      # release-plz update changes the work tree, which no later step reads.
+      - id: tag
+        name: Name the tag this push builds
         run: |
-          version=$(scripts/crate-version.sh)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag $GITHUB_REF_NAME is not v$version, Cargo.toml's version"
-            exit 1
+          tag=$(scripts/rc-tag.sh)
+          if [ -z "$tag" ]; then
+            echo "::notice::release-plz proposes no release, so this push publishes no release candidate"
+            exit 0
           fi
-      # A re-run keeps the draft its first run made.
-      - run: gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --draft
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "rc=true" >> "$GITHUB_OUTPUT"
+      # A draft does not create its tag, so the tag comes first, where the
+      # next push's count of RC tags sees it. A re-run finds the tag at its
+      # commit and keeps the draft its first run made.
+      - if: steps.tag.outputs.rc == 'true'
+        name: Tag the pushed commit and draft its pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          fi
+          gh release view "$TAG" || gh release create "$TAG" --verify-tag --draft --prerelease --generate-notes
 
   build:
-    needs: draft
+    needs: tag
+    # No tag when release-plz proposes no release.
+    if: needs.tag.outputs.tag != ''
     runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
     strategy:
       matrix:
         include:
@@ -62,6 +94,15 @@ jobs:
         # No token in .git/config for the build's code to read.
         with:
           persist-credentials: false
+      # crate-version.sh reads the [package] version of the checked-out
+      # Cargo.toml, so no asset goes up under another version's tag.
+      - name: Check the tag is v<the version being built>
+        run: |
+          version=$(scripts/crate-version.sh)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG is not v$version, the version being built"
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -87,13 +128,13 @@ jobs:
           test -n "$versions"
           test "$(printf '%s\nGLIBC_2.17\n' "$versions" | sort -V | tail -n 1)" = GLIBC_2.17
       # The licence goes beside the binary in every archive.
-      - run: tar -czf senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release senna -C "$GITHUB_WORKSPACE" LICENSE
+      - run: tar -czf "senna-$TAG-${{ matrix.target }}.tar.gz" -C target/${{ matrix.target }}/release senna -C "$GITHUB_WORKSPACE" LICENSE
       # `<hex>  <archive>`: run beside the archive, so it is named without a path.
-      - run: shasum -a 256 senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz > senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256
+      - run: shasum -a 256 "senna-$TAG-${{ matrix.target }}.tar.gz" > "senna-$TAG-${{ matrix.target }}.tar.gz.sha256"
       - uses: actions/attest-build-provenance@v3
         with:
-          subject-path: senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
-      - run: gh release upload "$GITHUB_REF_NAME" senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz senna-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256 --clobber
+          subject-path: senna-${{ env.TAG }}-${{ matrix.target }}.tar.gz
+      - run: gh release upload "$TAG" "senna-$TAG-${{ matrix.target }}.tar.gz" "senna-$TAG-${{ matrix.target }}.tar.gz.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -102,7 +143,7 @@ jobs:
       - if: matrix.zig
         run: cargo install --locked cargo-deb --version 3.8.0
       - if: matrix.zig
-        run: echo "DEB=senna_${GITHUB_REF_NAME#v}_${{ matrix.deb }}.deb" >> "$GITHUB_ENV"
+        run: echo "DEB=senna_${TAG#v}_${{ matrix.deb }}.deb" >> "$GITHUB_ENV"
       - if: matrix.zig
         run: cargo deb --no-build --locked --target ${{ matrix.target }} --output "$DEB"
       - if: matrix.zig
@@ -112,27 +153,35 @@ jobs:
         with:
           subject-path: ${{ env.DEB }}
       - if: matrix.zig
-        run: gh release upload "$GITHUB_REF_NAME" "$DEB" "$DEB.sha256" --clobber
+        run: gh release upload "$TAG" "$DEB" "$DEB.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
   publish:
-    needs: build
+    needs: [tag, build]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
     steps:
-      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
+      # GitHub never marks a pre-release latest; a stable release becomes it.
+      - run: gh release edit "$TAG" --draft=false --latest="$LATEST"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          LATEST: ${{ needs.tag.outputs.rc == 'false' }}
 
-  # The formula of the public release, pushed to the Homebrew tap. Without
-  # HOMEBREW_TAP_TOKEN the update is skipped, and the run still passes.
+  # The formula of a public stable release, pushed to the Homebrew tap; an
+  # RC leaves the tap alone. Without HOMEBREW_TAP_TOKEN the update is
+  # skipped, and the run still passes.
   homebrew:
-    needs: publish
+    needs: [tag, publish]
+    if: needs.tag.outputs.rc == 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
     steps:
       # `if` cannot read secrets, so this step tells the rest whether it is set.
       - id: tap
@@ -151,7 +200,7 @@ jobs:
           persist-credentials: false
       # The archives' checksums, not the .deb's.
       - if: steps.tap.outputs.set == 'true'
-        run: gh release download "$GITHUB_REF_NAME" --pattern '*.tar.gz.sha256' --dir "$RUNNER_TEMP/sums"
+        run: gh release download "$TAG" --pattern '*.tar.gz.sha256' --dir "$RUNNER_TEMP/sums"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -167,13 +216,13 @@ jobs:
         name: Commit the formula to the tap
         run: |
           mkdir -p homebrew-tap/Formula
-          scripts/homebrew-formula.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/sums" > homebrew-tap/Formula/senna.rb
+          scripts/homebrew-formula.sh "$TAG" "$RUNNER_TEMP/sums" > homebrew-tap/Formula/senna.rb
           cd homebrew-tap
           git add Formula/senna.rb
           if git diff --cached --quiet; then
             exit 0
           fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "senna ${GITHUB_REF_NAME#v}"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "senna ${TAG#v}"
       # The token is in this step's env alone, not in the tap's .git/config.
       - if: steps.tap.outputs.set == 'true'
         name: Push the formula to the tap

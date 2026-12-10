@@ -1,5 +1,5 @@
 //! Installation: `cargo install` gives a `senna` binary, and the release
-//! workflow builds one archive per release target on a pushed `v*` tag.
+//! workflow builds one archive per release target on every push to `main`.
 
 use std::fs;
 use std::io::Write;
@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
 
-/// The targets a tagged release builds (D40).
+/// The targets a release builds (D40).
 const RELEASE_TARGETS: [&str; 4] = [
     "aarch64-apple-darwin",
     "aarch64-unknown-linux-gnu",
@@ -22,7 +22,13 @@ const LINUX_TARGETS: [&str; 2] = ["aarch64-unknown-linux-gnu", "x86_64-unknown-l
 /// `macos-14` did on 2 November 2026.
 const MACOS_RUNNER: &str = "macos-latest";
 /// The release's tag, as a workflow run step names it.
-const TAG: &str = "\"$GITHUB_REF_NAME\"";
+const TAG: &str = "\"$TAG\"";
+/// The tag check of every build.
+const TAG_CHECK: &str = "Check the tag is v<the version being built>";
+/// The tag job's step that names the tag its push builds.
+const NAMING: &str = "Name the tag this push builds";
+/// The tag job's step that tags the pushed commit and drafts the release.
+const DRAFTING: &str = "Tag the pushed commit and draft its pre-release";
 
 #[test]
 #[ignore = "runs a full release build of senna through cargo install"]
@@ -123,13 +129,8 @@ fn ci_checks_every_push_and_pull_request() {
 }
 
 #[test]
-fn tagged_release_builds_four_targets() {
+fn release_builds_four_targets() {
     let workflow = workflow("release.yml");
-
-    let trigger = &workflow["on"];
-    assert_eq!(keys(trigger), ["push"], "the workflow runs on push alone");
-    assert_eq!(keys(&trigger["push"]), ["tags"], "a push of tags alone");
-    assert_eq!(strings(&trigger["push"]["tags"]), ["v*"]);
 
     let jobs = workflow["jobs"].as_hash().unwrap();
     let mut builds = jobs
@@ -151,10 +152,19 @@ fn tagged_release_builds_four_targets() {
     // The token is in the env of the steps that run gh alone, and no
     // checkout leaves it in `.git/config`, so no build script, proc-macro or
     // test the build runs can read it. An action can still take it as a
-    // default input of its own.
+    // default input of its own. The jobs after the tag job read its tag.
+    assert_eq!(
+        keys(&workflow["jobs"]),
+        ["tag", "build", "publish", "homebrew"]
+    );
     assert!(workflow["env"].is_badvalue(), "no workflow-wide env");
+    let tag_env = with_values(&Yaml::Null, &[("TAG", "${{ needs.tag.outputs.tag }}")]);
     for (name, job) in jobs {
-        assert!(job["env"].is_badvalue(), "{name:?}: no job-wide env");
+        if name.as_str() == Some("tag") {
+            assert!(job["env"].is_badvalue(), "the tag job: no job-wide env");
+        } else {
+            assert_eq!(job["env"], tag_env, "{name:?}: the tag job's tag alone");
+        }
         for step in job["steps"].as_vec().expect("steps") {
             let env = &step["env"];
             if step["uses"]
@@ -187,22 +197,33 @@ fn tagged_release_builds_four_targets() {
         }
     }
 
-    // Drafted first, so no build failure leaves a public, partial release;
-    // a re-run keeps the draft it made before.
-    let create = &workflow["jobs"][build["needs"].as_str().expect("the build needs a job")];
+    // Drafted first by the tag job, so no build failure leaves a public,
+    // partial release; a re-run keeps the draft it made before.
+    assert_eq!(needs(build), ["tag"]);
+    assert_eq!(
+        build["if"].as_str(),
+        Some("needs.tag.outputs.tag != ''"),
+        "no build when the push names no tag"
+    );
+    let rc = with_values(&Yaml::Null, &[("steps.tag.outputs.rc", "true")]);
     assert!(
-        commands(create, &Yaml::Null).iter().any(|run| {
-            run.starts_with(&format!(
-                "gh release view {TAG} || gh release create {TAG} "
-            )) && run.split_whitespace().any(|word| word == "--draft")
-        }),
+        commands(&workflow["jobs"]["tag"], &rc)
+            .iter()
+            .flat_map(|run| run.lines())
+            .any(|line| {
+                line.trim().starts_with(&format!(
+                    "gh release view {TAG} || gh release create {TAG} "
+                )) && line.split_whitespace().any(|word| word == "--draft")
+            }),
         "the builds upload to a draft release, created once"
     );
+    let build_name = build_name.as_str().unwrap();
     assert!(
         jobs.values()
-            .filter(|job| job["needs"] == *build_name)
+            .filter(|job| needs(job).contains(&build_name))
             .any(|job| commands(job, &Yaml::Null)
-                .contains(&format!("gh release edit {TAG} --draft=false"))),
+                .iter()
+                .any(|run| run.starts_with(&format!("gh release edit {TAG} --draft=false")))),
         "a job after every build publishes the release"
     );
 
@@ -296,7 +317,7 @@ fn tagged_release_builds_four_targets() {
         }
 
         // The binary and, beside it, the licence it is released under.
-        let archive = format!("senna-${{{{ github.ref_name }}}}-{target}.tar.gz");
+        let archive = format!("\"senna-$TAG-{target}.tar.gz\"");
         let packaged = step(
             &|step| {
                 step == format!(
@@ -352,14 +373,15 @@ fn every_archive_has_a_checksum_and_attestation() {
                 .unwrap_or_else(|| panic!("{target}: {what} in {steps:#?}"))
         };
 
-        let archive = format!("senna-${{{{ github.ref_name }}}}-{target}.tar.gz");
+        let archive = format!("\"senna-$TAG-{target}.tar.gz\"");
+        let sum = format!("\"senna-$TAG-{target}.tar.gz.sha256\"");
         let packaged = step(
             &|step| step.starts_with(&format!("tar -czf {archive} ")),
             "the archive",
         );
         // `<hex>  <archive>`, the archive named as uploaded, not by a path.
         let summed = step(
-            &|step| step == format!("shasum -a 256 {archive} > {archive}.sha256"),
+            &|step| step == format!("shasum -a 256 {archive} > {sum}"),
             "the archive's checksum",
         );
         let attested = step(
@@ -376,16 +398,16 @@ fn every_archive_has_a_checksum_and_attestation() {
             configs[attested]["with"]["subject-path"]
                 .as_str()
                 .map(|path| path.replace("${{ matrix.target }}", target)),
-            Some(archive.clone()),
+            Some(format!("senna-${{{{ env.TAG }}}}-{target}.tar.gz")),
             "{target}: the archive is attested"
         );
         let uploaded = step(
             &|step| {
-                // `${{ github.ref_name }}` holds spaces, so the names are
-                // matched with the spaces around them, not as words.
+                // The names are matched with the spaces around them, so one
+                // is not taken for the start of another.
                 step.starts_with(&format!("gh release upload {TAG} "))
                     && step.contains(&format!(" {archive} "))
-                    && step.contains(&format!(" {archive}.sha256 "))
+                    && step.contains(&format!(" {sum} "))
                     && step.split_whitespace().any(|word| word == "--clobber")
             },
             "an upload of the archive beside its checksum",
@@ -398,51 +420,60 @@ fn every_archive_has_a_checksum_and_attestation() {
 }
 
 #[test]
-fn tag_must_match_crate_version() {
+fn stable_tag_differing_from_cargo_toml_stops_the_build() {
     let workflow = workflow("release.yml");
     let build = build_job(&workflow);
-    let draft = &workflow["jobs"][build["needs"].as_str().expect("the build needs a job")];
-    let configs = steps(draft, &Yaml::Null);
-    let steps = commands(draft, &Yaml::Null);
-    let step = |wanted: &dyn Fn(&str) -> bool, what: &str| {
-        steps
-            .iter()
-            .position(|step| wanted(step))
-            .unwrap_or_else(|| panic!("{what} in {steps:#?}"))
-    };
-    let checkout = step(
-        &|step| step.starts_with("actions/checkout@"),
-        "a checkout of Cargo.toml",
-    );
-    let checked = configs
-        .iter()
-        .position(|config| {
-            config["name"].as_str() == Some("Check the tag is v<Cargo.toml's version>")
-        })
-        .unwrap_or_else(|| panic!("the tag check in {steps:#?}"));
-    let drafted = step(
-        &|step| step.contains("gh release create "),
-        "the draft release",
-    );
-    assert!(
-        checkout < checked && checked < drafted,
-        "the tag is checked against the checked-out Cargo.toml before the draft"
-    );
 
-    // The check itself, run against a crate at 0.1.0 whose dependencies
-    // carry other versions, with the repository's scripts beside it.
+    // Checked on the checked-out Cargo.toml, before any asset is uploaded.
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        let configs = steps(build, entry);
+        let position = |wanted: &dyn Fn(&Yaml) -> bool, what: &str| {
+            configs
+                .iter()
+                .position(|config| wanted(config))
+                .unwrap_or_else(|| panic!("{target}: {what} in {configs:#?}"))
+        };
+        let checkout = position(
+            &|config| {
+                config["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+            },
+            "the checkout",
+        );
+        let checked = position(
+            &|config| config["name"].as_str() == Some(TAG_CHECK),
+            "the tag check",
+        );
+        let uploaded = position(
+            &|config| {
+                config["run"]
+                    .as_str()
+                    .is_some_and(|run| run.contains("gh release upload "))
+            },
+            "an upload",
+        );
+        assert!(
+            checkout < checked && checked < uploaded,
+            "{target}: the tag is checked after the checkout, before any upload"
+        );
+    }
+
+    // The check itself, run against a crate at 0.1.1 whose dependencies
+    // carry the tag's version, with the repository's scripts beside it.
     let crate_dir = TempDir::new().unwrap();
     fs::write(
         crate_dir.path().join("Cargo.toml"),
         "[package]\n\
          name = \"crate\"\n\
-         version = \"0.1.0\"\n\
+         version = \"0.1.1\"\n\
          \n\
          [dependencies]\n\
-         one = { version = \"0.2.0\" }\n\
+         one = { version = \"0.1.2\" }\n\
          \n\
          [dependencies.two]\n\
-         version = \"0.2.0\"\n",
+         version = \"0.1.2\"\n",
     )
     .unwrap();
     std::os::unix::fs::symlink(
@@ -452,15 +483,294 @@ fn tag_must_match_crate_version() {
     .unwrap();
     let check = |tag: &str| {
         run_step(
-            &steps[checked],
+            step_named(build, TAG_CHECK)["run"].as_str().unwrap(),
             crate_dir.path(),
-            &[("GITHUB_REF_NAME", tag)],
+            &[("TAG", tag)],
         )
-        .status
-        .success()
     };
-    assert!(!check("v0.2.0"), "v0.2.0 stops a release of 0.1.0");
-    assert!(check("v0.1.0"), "v0.1.0 releases 0.1.0");
+    let stopped = check("v0.1.2");
+    assert!(!stopped.status.success(), "v0.1.2 stops a build of 0.1.1");
+    assert!(
+        String::from_utf8(stopped.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line.starts_with("::error::")),
+        "with an error"
+    );
+    let passed = check("v0.1.1");
+    assert!(passed.status.success(), "v0.1.1 builds 0.1.1: {passed:?}");
+}
+
+#[test]
+fn hand_pushed_tag_starts_nothing() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    for entry in fs::read_dir(folder).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let trigger = &workflow(&file)["on"];
+        for event in [
+            "workflow_dispatch",
+            "release",
+            "create",
+            "repository_dispatch",
+            "schedule",
+        ] {
+            assert!(
+                !keys(trigger).contains(&event),
+                "{file}: started by {event}"
+            );
+        }
+        assert!(
+            trigger["push"]["tags"].is_badvalue(),
+            "{file}: started by a pushed tag"
+        );
+    }
+
+    let trigger = &workflow("release.yml")["on"];
+    assert_eq!(keys(trigger), ["push"], "the release runs on push alone");
+    assert_eq!(
+        keys(&trigger["push"]),
+        ["branches"],
+        "a push of branches alone"
+    );
+    assert_eq!(strings(&trigger["push"]["branches"]), ["main"]);
+}
+
+#[test]
+fn second_push_waits_for_the_first() {
+    let workflow = workflow("release.yml");
+    let concurrency = &workflow["concurrency"];
+    assert_eq!(concurrency["group"].as_str(), Some("release"), "one group");
+    assert_eq!(
+        concurrency["cancel-in-progress"].as_bool(),
+        Some(false),
+        "the running run ends before the next starts"
+    );
+    for (name, job) in workflow["jobs"].as_hash().unwrap() {
+        assert!(
+            job["concurrency"].is_badvalue(),
+            "{name:?}: the whole run waits, not one job"
+        );
+    }
+}
+
+#[test]
+fn rc_is_a_prerelease_with_every_asset() {
+    let workflow = workflow("release.yml");
+    let tag = &workflow["jobs"]["tag"];
+    assert!(tag["needs"].is_badvalue(), "the tag job starts the run");
+    assert_eq!(
+        tag["outputs"]["tag"].as_str(),
+        Some("${{ steps.tag.outputs.tag }}")
+    );
+    let configs = steps(
+        tag,
+        &with_values(&Yaml::Null, &[("steps.tag.outputs.rc", "true")]),
+    );
+    let position = |wanted: &dyn Fn(&Yaml) -> bool, what: &str| {
+        configs
+            .iter()
+            .position(|config| wanted(config))
+            .unwrap_or_else(|| panic!("{what} in {configs:#?}"))
+    };
+    // Every tag, for the count of the RC tags.
+    let checkout = position(
+        &|config| {
+            config["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+                && config["with"]["fetch-depth"].as_i64() == Some(0)
+        },
+        "a checkout of the whole history",
+    );
+    let installed = position(
+        &|config| {
+            config["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("taiki-e/install-action@"))
+                && config["with"]["tool"]
+                    .as_str()
+                    .and_then(|tool| tool.strip_prefix("release-plz@"))
+                    .is_some_and(exact_version)
+        },
+        "release-plz at a pinned version",
+    );
+    let named = position(
+        &|config| config["name"].as_str() == Some(NAMING),
+        "the naming",
+    );
+    let drafted = position(
+        &|config| config["name"].as_str() == Some(DRAFTING),
+        "the draft",
+    );
+    assert!(
+        checkout < installed && installed < named && named < drafted,
+        "the tag is named with release-plz, then tagged and drafted"
+    );
+    assert_eq!(configs[named]["id"].as_str(), Some("tag"));
+    assert_eq!(
+        configs[drafted]["env"]["TAG"].as_str(),
+        Some("${{ steps.tag.outputs.tag }}")
+    );
+    assert_eq!(
+        steps(tag, &Yaml::Null).len(),
+        configs.len() - 1,
+        "no draft when the push names no RC"
+    );
+
+    // The draft step, run on a pushed commit that has no tag yet.
+    let repo = CrateRepo::new("0.1.1");
+    let calls = drafted_calls(&repo, "v0.1.2-rc.1", &[]);
+    assert_eq!(
+        calls,
+        "api repos/jeffujioka/senna/git/refs -f ref=refs/tags/v0.1.2-rc.1 -f sha=0123abc\n\
+         release view v0.1.2-rc.1\n\
+         release create v0.1.2-rc.1 --verify-tag --draft --prerelease --generate-notes\n"
+    );
+
+    // Every asset of a stable release, uploaded and attested.
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let target = entry["target"].as_str().unwrap();
+        let mut assets = vec![format!("\"senna-$TAG-{target}.tar.gz\"")];
+        let mut subjects = vec![format!("senna-${{{{ env.TAG }}}}-{target}.tar.gz")];
+        if LINUX_TARGETS.contains(&target) {
+            assets.push("\"$DEB\"".to_owned());
+            subjects.push("${{ env.DEB }}".to_owned());
+        }
+        let commands = commands(build, entry);
+        let uploaded: Vec<&str> = commands
+            .iter()
+            .filter_map(|step| step.strip_prefix(&format!("gh release upload {TAG} ")))
+            .flat_map(str::split_whitespace)
+            .collect();
+        for asset in &assets {
+            let sum = format!("{}.sha256\"", asset.trim_end_matches('"'));
+            for name in [asset, &sum] {
+                assert!(
+                    uploaded.contains(&name.as_str()),
+                    "{target}: {name} uploaded"
+                );
+            }
+        }
+        let attested: Vec<String> = steps(build, entry)
+            .iter()
+            .filter(|config| {
+                config["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/attest-build-provenance@"))
+            })
+            .map(|config| {
+                config["with"]["subject-path"]
+                    .as_str()
+                    .unwrap()
+                    .replace("${{ matrix.target }}", target)
+            })
+            .collect();
+        assert_eq!(attested, subjects, "{target}: every asset attested");
+    }
+
+    // Public, and never the latest release.
+    let publish = &workflow["jobs"]["publish"];
+    let published = publish["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|config| {
+            config["run"]
+                .as_str()
+                .is_some_and(|run| run.starts_with("gh release edit "))
+        })
+        .expect("the publish step");
+    assert_eq!(
+        published["env"]["LATEST"].as_str(),
+        Some("${{ needs.tag.outputs.rc == 'false' }}")
+    );
+    let scratch = TempDir::new().unwrap();
+    let (bin, log) = gh_stand_in(scratch.path());
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let ran = run_step(
+        published["run"].as_str().unwrap(),
+        scratch.path(),
+        &[("PATH", &path), ("TAG", "v0.1.2-rc.1"), ("LATEST", "false")],
+    );
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        "release edit v0.1.2-rc.1 --draft=false --latest=false\n"
+    );
+}
+
+#[test]
+fn rc_leaves_crates_io_alone() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    for entry in fs::read_dir(folder).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let workflow = workflow(&file);
+        for (name, job) in workflow["jobs"].as_hash().unwrap() {
+            for step in job["steps"].as_vec().unwrap() {
+                let uses = step["uses"].as_str().unwrap_or_default();
+                let run = step["run"].as_str().unwrap_or_default();
+                assert!(
+                    !uses.starts_with("release-plz/action"),
+                    "{file} {name:?}: {uses}"
+                );
+                assert!(
+                    !run.contains("cargo publish") && !run.contains("release-plz release"),
+                    "{file} {name:?}: {run}"
+                );
+                let read: Vec<&str> = ["env", "with"]
+                    .iter()
+                    .flat_map(|key| step[*key].as_hash().into_iter().flatten())
+                    .flat_map(|(key, value)| [key.as_str(), value.as_str()])
+                    .flatten()
+                    .chain([run])
+                    .collect();
+                assert!(
+                    !read
+                        .iter()
+                        .any(|text| text.contains("CARGO_REGISTRY_TOKEN")),
+                    "{file} {name:?}: no registry token in {step:?}"
+                );
+            }
+        }
+    }
+
+    // The RC's name comes from release-plz's update alone.
+    let script =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/rc-tag.sh"))
+            .unwrap();
+    let runs: Vec<&str> = script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#') && line.contains("release-plz"))
+        .collect();
+    assert!(!runs.is_empty(), "rc-tag.sh runs release-plz");
+    for line in runs {
+        assert!(line.contains("release-plz update"), "{line}");
+    }
+}
+
+#[test]
+fn rc_leaves_the_tap_alone() {
+    let workflow = workflow("release.yml");
+    let (_, homebrew) = tap_job(&workflow);
+    assert!(needs(homebrew).contains(&"publish"), "after the publish");
+    assert!(
+        homebrew["if"].as_str().is_some_and(|condition| condition
+            .split(" && ")
+            .any(|term| term == "needs.tag.outputs.rc == 'false'")),
+        "a stable release alone"
+    );
+    assert_eq!(
+        workflow["jobs"]["tag"]["outputs"]["rc"].as_str(),
+        Some("${{ steps.tag.outputs.rc }}")
+    );
+
+    // An RC names itself an RC.
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    repo.tag("v0.1.2-rc.1");
+    assert_eq!(named_tag(&repo), "tag=v0.1.2-rc.1\nrc=true\n");
 }
 
 #[test]
@@ -617,25 +927,90 @@ fn rerun_rebuilds_the_same_rc() {
     repo.change("README.md", "docs: say how to install");
     repo.tag("v0.1.2-rc.2");
 
-    // No release-plz on this PATH: the tag at HEAD alone names the RC.
-    let rerun = run_step(
-        "scripts/rc-tag.sh",
-        repo.path(),
-        &[
-            ("PATH", "/usr/bin:/bin"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ],
+    // No release-plz on the naming step's PATH: the tag at HEAD alone names
+    // the RC, and the draft step finds both the tag and the draft.
+    assert_eq!(named_tag(&repo), "tag=v0.1.2-rc.2\nrc=true\n");
+    assert_eq!(
+        drafted_calls(&repo, "v0.1.2-rc.2", &[("GH_RELEASE_EXISTS", "1")]),
+        "release view v0.1.2-rc.2\n"
     );
-    assert!(
-        rerun.status.success(),
-        "rc-tag.sh failed: {}",
-        String::from_utf8_lossy(&rerun.stderr)
-    );
-    assert_eq!(String::from_utf8(rerun.stdout).unwrap(), "v0.1.2-rc.2\n");
     assert_eq!(
         repo.git(&["tag", "--list", "v0.1.2-rc.*"]),
         "v0.1.2-rc.1\nv0.1.2-rc.2\n"
     );
+}
+
+/// What the tag job's naming step writes to `GITHUB_OUTPUT` in `repo`, with
+/// no release-plz on its PATH.
+fn named_tag(repo: &CrateRepo) -> String {
+    let workflow = workflow("release.yml");
+    let outputs = repo.worktrees.path().join("outputs");
+    let mut env = GIT_ENV.to_vec();
+    env.extend([
+        ("PATH", "/usr/bin:/bin"),
+        ("GITHUB_OUTPUT", outputs.to_str().unwrap()),
+    ]);
+    let named = run_step(
+        step_named(&workflow["jobs"]["tag"], NAMING)["run"]
+            .as_str()
+            .unwrap(),
+        repo.path(),
+        &env,
+    );
+    assert!(named.status.success(), "the naming step failed: {named:?}");
+    fs::read_to_string(outputs).unwrap()
+}
+
+/// The gh calls of the tag job's draft step in `repo` for `tag`, on the
+/// pushed commit 0123abc, with `env` added.
+fn drafted_calls(repo: &CrateRepo, tag: &str, env: &[(&str, &str)]) -> String {
+    let workflow = workflow("release.yml");
+    let (bin, log) = gh_stand_in(repo.worktrees.path());
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut all = GIT_ENV.to_vec();
+    all.extend([
+        ("PATH", path.as_str()),
+        ("TAG", tag),
+        ("GITHUB_SHA", "0123abc"),
+        ("GH_REPO", "jeffujioka/senna"),
+    ]);
+    all.extend_from_slice(env);
+    let drafted = run_step(
+        step_named(&workflow["jobs"]["tag"], DRAFTING)["run"]
+            .as_str()
+            .unwrap(),
+        repo.path(),
+        &all,
+    );
+    assert!(
+        drafted.status.success(),
+        "the draft step failed: {drafted:?}"
+    );
+    fs::read_to_string(log).unwrap()
+}
+
+/// A `bin` folder in `dir` whose `gh` appends its arguments, one call per
+/// line, to the returned log file. `gh release view` exits 1 unless
+/// `GH_RELEASE_EXISTS` is set; every other call exits 0.
+fn gh_stand_in(dir: &Path) -> (PathBuf, PathBuf) {
+    let bin = dir.join("bin");
+    let log = dir.join("gh.log");
+    fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" >> '{}'\n\
+             if [ \"$1 $2\" = 'release view' ] && [ -z \"${{GH_RELEASE_EXISTS:-}}\" ]; then\n\
+             \x20 exit 1\n\
+             fi\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    (bin, log)
 }
 
 #[test]
@@ -872,7 +1247,7 @@ fn linux_builds_ship_deb_packages() {
         let env_file = scratch.path().join("env");
         let named_ok = Command::new("bash")
             .args(["-eo", "pipefail", "-c", &steps[named]])
-            .env("GITHUB_REF_NAME", "v0.1.0")
+            .env("TAG", "v0.1.0")
             .env("GITHUB_ENV", &env_file)
             .status()
             .unwrap()
@@ -1040,8 +1415,9 @@ fn formula_names_each_archive_with_its_checksum() {
 fn published_release_updates_the_tap() {
     let workflow = workflow("release.yml");
     let (job_name, homebrew) = tap_job(&workflow);
-    let configs = steps(homebrew, &tap_token_set(true));
-    let steps = commands(homebrew, &tap_token_set(true));
+    let token_set = with_values(&Yaml::Null, &[("steps.tap.outputs.set", "true")]);
+    let configs = steps(homebrew, &token_set);
+    let steps = commands(homebrew, &token_set);
     let step = |wanted: &dyn Fn(&Yaml, &str) -> bool, what: &str| {
         configs
             .iter()
@@ -1081,7 +1457,7 @@ fn published_release_updates_the_tap() {
         "the tap checked out with its token"
     );
     let committed = step(
-        &|_, step| step.contains("scripts/homebrew-formula.sh \"$GITHUB_REF_NAME\" "),
+        &|_, step| step.contains(&format!("scripts/homebrew-formula.sh {TAG} ")),
         "the formula committed to the tap",
     );
     let pushed = step(
@@ -1177,7 +1553,7 @@ fn published_release_updates_the_tap() {
         let output = Command::new("bash")
             .args(["-eo", "pipefail", "-c", &steps[committed]])
             .current_dir(root)
-            .env("GITHUB_REF_NAME", "v1.2.3")
+            .env("TAG", "v1.2.3")
             .env("RUNNER_TEMP", root)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -1224,7 +1600,10 @@ fn unset_tap_token_skips_the_tap_update() {
     let workflow = workflow("release.yml");
     let (_, homebrew) = tap_job(&workflow);
     assert!(
-        homebrew["if"].is_badvalue() && homebrew["continue-on-error"].is_badvalue(),
+        homebrew["if"]
+            .as_str()
+            .is_some_and(|condition| !condition.contains("secrets."))
+            && homebrew["continue-on-error"].is_badvalue(),
         "the job runs, and passes, whatever the secret"
     );
 
@@ -1245,7 +1624,10 @@ fn unset_tap_token_skips_the_tap_update() {
             "step {index} runs only with the token set"
         );
     }
-    let unset = steps(homebrew, &tap_token_set(false));
+    let unset = steps(
+        homebrew,
+        &with_values(&Yaml::Null, &[("steps.tap.outputs.set", "false")]),
+    );
     assert_eq!(unset.len(), 1, "the check alone runs with the token unset");
 
     let run_check = |token_set: &str| {
@@ -1283,24 +1665,46 @@ fn tap_job(workflow: &Yaml) -> (&str, &Yaml) {
         .find(|(_, job)| {
             job["strategy"].is_badvalue()
                 && commands(job, &Yaml::Null)
-                    .contains(&format!("gh release edit {TAG} --draft=false"))
+                    .iter()
+                    .any(|run| run.starts_with(&format!("gh release edit {TAG} --draft=false")))
         })
         .expect("a job that publishes the release");
+    let publish = publish.as_str().unwrap();
     let (name, job) = jobs
         .iter()
-        .find(|(_, job)| job["needs"] == *publish)
+        .find(|(_, job)| needs(job).contains(&publish))
         .expect("a job after the publish");
     (name.as_str().unwrap(), job)
 }
 
-/// The step conditions' values with `HOMEBREW_TAP_TOKEN` set or unset.
-fn tap_token_set(set: bool) -> Yaml {
-    let mut values = yaml_rust2::yaml::Hash::new();
-    values.insert(
-        Yaml::from_str("steps.tap.outputs.set"),
-        Yaml::String(set.to_string()),
-    );
-    Yaml::Hash(values)
+/// The jobs `job` needs: its `needs`, a name or a list of them.
+fn needs(job: &Yaml) -> Vec<&str> {
+    match &job["needs"] {
+        Yaml::Array(names) => names.iter().map(|name| name.as_str().unwrap()).collect(),
+        name => name.as_str().into_iter().collect(),
+    }
+}
+
+/// `entry`, a matrix entry or [`Yaml::Null`], with `values` added as keys.
+fn with_values(entry: &Yaml, values: &[(&str, &str)]) -> Yaml {
+    let mut hash = entry.as_hash().cloned().unwrap_or_default();
+    for (key, value) in values {
+        hash.insert(
+            Yaml::String((*key).to_owned()),
+            Yaml::String((*value).to_owned()),
+        );
+    }
+    Yaml::Hash(hash)
+}
+
+/// The step of `job` named `name`.
+fn step_named<'a>(job: &'a Yaml, name: &str) -> &'a Yaml {
+    job["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"].as_str() == Some(name))
+        .unwrap_or_else(|| panic!("a step {name:?} in {job:?}"))
 }
 
 /// The workflow `.github/workflows/<file>`, parsed.
@@ -1324,7 +1728,8 @@ fn build_job(workflow: &Yaml) -> &Yaml {
 
 /// The steps of `job` that run with the values `entry` holds, in order,
 /// leaving out those whose `if` fails: a matrix entry for `matrix.<key>`
-/// flags, the value of `<name>` for `<name> == '<value>'`.
+/// flags, the value of `<name>` for `<name> == '<value>'` and
+/// `<name> != '<value>'`.
 fn steps<'a>(job: &'a Yaml, entry: &Yaml) -> Vec<&'a Yaml> {
     job["steps"]
         .as_vec()
@@ -1332,13 +1737,18 @@ fn steps<'a>(job: &'a Yaml, entry: &Yaml) -> Vec<&'a Yaml> {
         .iter()
         .filter(|step| match step["if"].as_str() {
             None => true,
-            Some(condition) => match condition.split_once(" == ") {
-                Some((name, value)) => entry[name].as_str() == Some(value.trim_matches('\'')),
-                None => match condition.strip_prefix('!') {
-                    Some(key) => !matrix_flag(entry, key),
-                    None => matrix_flag(entry, condition),
-                },
-            },
+            Some(condition) => {
+                if let Some((name, value)) = condition.split_once(" != ") {
+                    entry[name].as_str() != Some(value.trim_matches('\''))
+                } else if let Some((name, value)) = condition.split_once(" == ") {
+                    entry[name].as_str() == Some(value.trim_matches('\''))
+                } else {
+                    match condition.strip_prefix('!') {
+                        Some(key) => !matrix_flag(entry, key),
+                        None => matrix_flag(entry, condition),
+                    }
+                }
+            }
         })
         .collect()
 }
