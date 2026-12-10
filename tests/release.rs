@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
 /// The targets a release builds (D40).
 const RELEASE_TARGETS: [&str; 4] = [
@@ -157,12 +157,19 @@ fn release_builds_four_targets() {
     // default input of its own. The jobs after the tag job read its tag.
     assert_eq!(
         keys(&workflow["jobs"]),
-        ["release", "tag", "build", "publish", "homebrew"]
+        [
+            "release",
+            "release-pr",
+            "tag",
+            "build",
+            "publish",
+            "homebrew"
+        ]
     );
     assert!(workflow["env"].is_badvalue(), "no workflow-wide env");
     let tag_env = with_values(&Yaml::Null, &[("TAG", "${{ needs.tag.outputs.tag }}")]);
     for (name, job) in jobs {
-        if name.as_str() == Some("release") || name.as_str() == Some("tag") {
+        if matches!(name.as_str(), Some("release" | "release-pr" | "tag")) {
             assert!(job["env"].is_badvalue(), "{name:?}: no job-wide env");
         } else {
             assert_eq!(job["env"], tag_env, "{name:?}: the tag job's tag alone");
@@ -1057,12 +1064,7 @@ fn merged_release_pr_releases_its_version() {
     let release = &workflow["jobs"]["release"];
 
     // Both release-plz steps release, with the release-plz that names the RCs.
-    let installed = workflow["jobs"]["tag"]["steps"]
-        .as_vec()
-        .unwrap()
-        .iter()
-        .find_map(|step| step["with"]["tool"].as_str()?.strip_prefix("release-plz@"))
-        .expect("the tag job's release-plz");
+    let installed = release_plz_version(&workflow);
     let releasing: Vec<&str> = release["steps"]
         .as_vec()
         .unwrap()
@@ -1076,7 +1078,7 @@ fn merged_release_pr_releases_its_version() {
             );
             assert_eq!(
                 step["with"]["version"].as_str(),
-                Some(installed),
+                Some(installed.as_str()),
                 "{step:?}"
             );
             step["id"].as_str().unwrap()
@@ -1172,6 +1174,155 @@ fn merged_release_pr_publishes_no_rc() {
 }
 
 #[test]
+fn unset_app_credentials_skip_the_release_pr() {
+    let workflow = workflow("release.yml");
+    let jobs = &workflow["jobs"];
+    let release = &jobs["release"];
+    let secrets = step_with_id(release, "secrets");
+    assert_eq!(
+        secrets["env"]["APP_SET"].as_str(),
+        Some("${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}")
+    );
+    let scratch = TempDir::new().unwrap();
+    let (outputs, stdout) = step_outputs(
+        secrets,
+        scratch.path(),
+        &[("CARGO_SET", "true"), ("APP_SET", "false")],
+    );
+    assert_eq!(outputs, "cargo=true\napp=false\n");
+    assert!(
+        stdout.starts_with("::notice::")
+            && stdout.contains("APP_ID")
+            && stdout.contains("APP_PRIVATE_KEY"),
+        "a notice of the skipped release PR: {stdout:?}"
+    );
+    let (outputs, stdout) = step_outputs(
+        secrets,
+        scratch.path(),
+        &[("CARGO_SET", "true"), ("APP_SET", "true")],
+    );
+    assert_eq!(outputs, "cargo=true\napp=true\n");
+    assert_eq!(stdout, "", "no notice with the App set");
+    assert_eq!(
+        release["outputs"]["app"].as_str(),
+        Some("${{ steps.secrets.outputs.app }}")
+    );
+
+    let release_pr = &jobs["release-pr"];
+    assert_eq!(needs(release_pr), ["release"]);
+    assert_eq!(
+        release_pr["if"].as_str(),
+        Some("needs.release.outputs.app == 'true'")
+    );
+
+    // The RC publishes whatever the App credentials.
+    for name in ["tag", "build", "publish"] {
+        let mut text = String::new();
+        YamlEmitter::new(&mut text).dump(&jobs[name]).unwrap();
+        assert!(!text.contains("outputs.app"), "{name}: {text}");
+    }
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn merged_fix_updates_the_release_pr() {
+    // The App's PR, unlike one of the run's own token, starts CI.
+    assert!(workflow("ci.yml")["on"]["pull_request"].is_null());
+    let workflow = workflow("release.yml");
+    let release_pr = &workflow["jobs"]["release-pr"];
+    assert_eq!(
+        step_with_id(release_pr, "token")["uses"].as_str(),
+        Some("actions/create-github-app-token@v2")
+    );
+    let opening: Vec<&Yaml> = release_pr["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter(|step| step["uses"].as_str() == Some("release-plz/action@v0.5"))
+        .collect();
+    assert_eq!(opening.len(), 1, "{release_pr:?}");
+    let opening = opening[0];
+    assert_eq!(opening["with"]["command"].as_str(), Some("release-pr"));
+    assert_eq!(
+        opening["with"]["version"].as_str(),
+        Some(release_plz_version(&workflow).as_str())
+    );
+    assert_eq!(
+        opening["env"]["GITHUB_TOKEN"].as_str(),
+        Some("${{ steps.token.outputs.token }}")
+    );
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    let released = repo.released("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    let changelog = repo.release_pr(&released);
+    assert_eq!(
+        senna_versions(repo.path()),
+        ("0.1.2".to_owned(), "0.1.2".to_owned())
+    );
+    let section = changelog_section(&changelog, "0.1.2");
+    assert!(section.contains("keep the banner width"), "{changelog}");
+}
+
+#[test]
+#[ignore = "runs release-plz"]
+fn ordinary_merge_makes_no_stable_release() {
+    // The stable step names no tag when release-plz released nothing.
+    let workflow = workflow("release.yml");
+    let scratch = TempDir::new().unwrap();
+    assert_eq!(
+        step_outputs(
+            step_with_id(&workflow["jobs"]["release"], "stable"),
+            scratch.path(),
+            &[("RELEASES", "[]")]
+        )
+        .0,
+        "tag=\n"
+    );
+    let config: toml::Table =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("release-plz.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(config["workspace"]["release_always"].as_bool(), Some(false));
+
+    // The release PR lists the feature, still at the fix's version.
+    let repo = CrateRepo::new("0.1.1");
+    repo.tag("v0.1.1");
+    let released = repo.released("v0.1.1");
+    repo.change("src/main.rs", "fix: keep the banner width");
+    repo.change("src/main.rs", "feat: add a flag");
+    let changelog = repo.release_pr(&released);
+    assert_eq!(
+        senna_versions(repo.path()),
+        ("0.1.2".to_owned(), "0.1.2".to_owned())
+    );
+    let section = changelog_section(&changelog, "0.1.2");
+    assert!(section.contains("add a flag"), "{changelog}");
+}
+
+/// The `## [<version>]` section of `changelog`, up to the next section.
+fn changelog_section<'a>(changelog: &'a str, version: &str) -> &'a str {
+    let heading = format!("## [{version}]");
+    let start = changelog
+        .find(&heading)
+        .unwrap_or_else(|| panic!("a section {heading}: {changelog}"));
+    let rest = &changelog[start + heading.len()..];
+    &rest[..rest.find("\n## [").unwrap_or(rest.len())]
+}
+
+/// The release-plz version the tag job installs.
+fn release_plz_version(workflow: &Yaml) -> String {
+    workflow["jobs"]["tag"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find_map(|step| step["with"]["tool"].as_str()?.strip_prefix("release-plz@"))
+        .expect("the tag job's release-plz")
+        .to_owned()
+}
+
+#[test]
 fn first_publish_uses_registry_token() {
     let workflow = workflow("release.yml");
     let release = &workflow["jobs"]["release"];
@@ -1182,8 +1333,13 @@ fn first_publish_uses_registry_token() {
     );
     let scratch = TempDir::new().unwrap();
     assert_eq!(
-        step_outputs(secrets, scratch.path(), &[("CARGO_SET", "true")]).0,
-        "cargo=true\n"
+        step_outputs(
+            secrets,
+            scratch.path(),
+            &[("CARGO_SET", "true"), ("APP_SET", "true")]
+        )
+        .0,
+        "cargo=true\napp=true\n"
     );
 
     assert_eq!(publishing(release, "true"), ["registry"]);
@@ -1204,10 +1360,10 @@ fn later_publishes_use_trusted_publishing() {
         step_outputs(
             step_with_id(release, "secrets"),
             scratch.path(),
-            &[("CARGO_SET", "false")]
+            &[("CARGO_SET", "false"), ("APP_SET", "true")]
         )
         .0,
-        "cargo=false\n"
+        "cargo=false\napp=true\n"
     );
 
     assert_eq!(publishing(release, "false"), ["trusted"]);
@@ -1700,6 +1856,24 @@ impl CrateRepo {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// The `CHANGELOG.md` of the release PR that release-plz opens on HEAD,
+    /// compared with the `released` crate: its change made in the work tree.
+    fn release_pr(&self, released: &Path) -> String {
+        let output = Command::new("release-plz")
+            .args(["update", "--registry-manifest-path"])
+            .arg(released)
+            .current_dir(self.path())
+            .envs(GIT_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "release-plz update failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::read_to_string(self.path().join("CHANGELOG.md")).unwrap()
     }
 }
 
