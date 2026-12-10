@@ -157,13 +157,13 @@ fn release_builds_four_targets() {
     // default input of its own. The jobs after the tag job read its tag.
     assert_eq!(
         keys(&workflow["jobs"]),
-        ["tag", "build", "publish", "homebrew"]
+        ["release", "tag", "build", "publish", "homebrew"]
     );
     assert!(workflow["env"].is_badvalue(), "no workflow-wide env");
     let tag_env = with_values(&Yaml::Null, &[("TAG", "${{ needs.tag.outputs.tag }}")]);
     for (name, job) in jobs {
-        if name.as_str() == Some("tag") {
-            assert!(job["env"].is_badvalue(), "the tag job: no job-wide env");
+        if name.as_str() == Some("release") || name.as_str() == Some("tag") {
+            assert!(job["env"].is_badvalue(), "{name:?}: no job-wide env");
         } else {
             assert_eq!(job["env"], tag_env, "{name:?}: the tag job's tag alone");
         }
@@ -355,6 +355,8 @@ fn every_archive_has_a_checksum_and_attestation() {
         ("contents", "write"),
         ("id-token", "write"),
         ("attestations", "write"),
+        // release-plz releases only the commit of a merged release PR.
+        ("pull-requests", "read"),
     ] {
         assert_eq!(
             permissions[permission].as_str(),
@@ -677,7 +679,7 @@ fn second_push_waits_for_the_first() {
 fn rc_is_a_prerelease_with_every_asset() {
     let workflow = workflow("release.yml");
     let tag = &workflow["jobs"]["tag"];
-    assert!(tag["needs"].is_badvalue(), "the tag job starts the run");
+    assert_eq!(needs(tag), ["release"], "the tag job follows the release");
     assert_eq!(
         tag["outputs"]["tag"].as_str(),
         Some("${{ steps.tag.outputs.tag }}")
@@ -790,32 +792,13 @@ fn rc_is_a_prerelease_with_every_asset() {
     }
 
     // Public, and never the latest release.
-    let publish = &workflow["jobs"]["publish"];
-    let published = publish["steps"]
-        .as_vec()
-        .unwrap()
-        .iter()
-        .find(|config| {
-            config["run"]
-                .as_str()
-                .is_some_and(|run| run.starts_with("gh release edit "))
-        })
-        .expect("the publish step");
+    let published = publish_step(&workflow);
     assert_eq!(
         published["env"]["LATEST"].as_str(),
         Some("${{ needs.tag.outputs.rc == 'false' }}")
     );
-    let scratch = TempDir::new().unwrap();
-    let (bin, log) = gh_stand_in(scratch.path());
-    let path = format!("{}:/usr/bin:/bin", bin.display());
-    let ran = run_step(
-        published["run"].as_str().unwrap(),
-        scratch.path(),
-        &[("PATH", &path), ("TAG", "v0.1.2-rc.1"), ("LATEST", "false")],
-    );
-    assert!(ran.status.success(), "{ran:?}");
     assert_eq!(
-        fs::read_to_string(log).unwrap(),
+        published_calls(&workflow, "v0.1.2-rc.1", "false"),
         "release edit v0.1.2-rc.1 --draft=false --latest=false\n"
     );
 }
@@ -827,12 +810,19 @@ fn rc_leaves_crates_io_alone() {
         let file = entry.unwrap().file_name().into_string().unwrap();
         let workflow = workflow(&file);
         for (name, job) in workflow["jobs"].as_hash().unwrap() {
+            // The release job alone releases the merged release PR.
+            let releases = file == "release.yml" && name.as_str() == Some("release");
             for step in job["steps"].as_vec().unwrap() {
                 let uses = step["uses"].as_str().unwrap_or_default();
                 let run = step["run"].as_str().unwrap_or_default();
+                // release-plz/action without a command releases too.
                 assert!(
-                    !uses.starts_with("release-plz/action"),
-                    "{file} {name:?}: {uses}"
+                    !uses.starts_with("release-plz/action")
+                        || releases
+                        || step["with"]["command"]
+                            .as_str()
+                            .is_some_and(|command| command != "release"),
+                    "{file} {name:?}: {step:?}"
                 );
                 assert!(
                     !run.contains("cargo publish") && !run.contains("release-plz release"),
@@ -846,9 +836,10 @@ fn rc_leaves_crates_io_alone() {
                     .chain([run])
                     .collect();
                 assert!(
-                    !read
-                        .iter()
-                        .any(|text| text.contains("CARGO_REGISTRY_TOKEN")),
+                    releases
+                        || !read
+                            .iter()
+                            .any(|text| text.contains("CARGO_REGISTRY_TOKEN")),
                     "{file} {name:?}: no registry token in {step:?}"
                 );
             }
@@ -1061,6 +1052,293 @@ fn rerun_rebuilds_the_same_rc() {
 }
 
 #[test]
+fn merged_release_pr_releases_its_version() {
+    let workflow = workflow("release.yml");
+    let release = &workflow["jobs"]["release"];
+
+    // Both release-plz steps release, with the release-plz that names the RCs.
+    let installed = workflow["jobs"]["tag"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find_map(|step| step["with"]["tool"].as_str()?.strip_prefix("release-plz@"))
+        .expect("the tag job's release-plz");
+    let releasing: Vec<&str> = release["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter(|step| step["uses"].as_str() == Some("release-plz/action@v0.5"))
+        .map(|step| {
+            assert_eq!(
+                step["with"]["command"].as_str(),
+                Some("release"),
+                "{step:?}"
+            );
+            assert_eq!(
+                step["with"]["version"].as_str(),
+                Some(installed),
+                "{step:?}"
+            );
+            step["id"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(releasing, ["registry", "trusted"]);
+
+    // The released tag, from whichever of them ran; none on any other push.
+    let stable = step_with_id(release, "stable");
+    assert_eq!(
+        stable["env"]["RELEASES"].as_str(),
+        Some("${{ steps.registry.outputs.releases || steps.trusted.outputs.releases }}")
+    );
+    let scratch = TempDir::new().unwrap();
+    let released = r#"[{"package_name":"senna","prs":[],"tag":"v0.1.1","version":"0.1.1"}]"#;
+    for (releases, written) in [(released, "tag=v0.1.1\n"), ("[]", "tag=\n"), ("", "tag=\n")] {
+        assert_eq!(
+            step_outputs(stable, scratch.path(), &[("RELEASES", releases)]).0,
+            written,
+            "{releases:?}"
+        );
+    }
+    assert_eq!(
+        release["outputs"]["tag"].as_str(),
+        Some("${{ steps.stable.outputs.tag }}")
+    );
+
+    // The tag job builds the released tag.
+    let tag = &workflow["jobs"]["tag"];
+    assert_eq!(needs(tag), ["release"]);
+    assert_eq!(
+        step_named(tag, NAMING)["env"]["STABLE"].as_str(),
+        Some("${{ needs.release.outputs.tag }}")
+    );
+
+    // release-plz publishes, tags and creates the GitHub release with the
+    // version's changelog section, its default text.
+    let config: toml::Table =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("release-plz.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    let packages = config
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table);
+    for table in config["workspace"].as_table().into_iter().chain(packages) {
+        assert!(!table.contains_key("git_release_body"), "{table:?}");
+        for key in ["git_tag_enable", "git_release_enable", "publish"] {
+            assert_ne!(
+                table.get(key).and_then(toml::Value::as_bool),
+                Some(false),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn merged_release_pr_publishes_no_rc() {
+    let workflow = workflow("release.yml");
+    let tag = &workflow["jobs"]["tag"];
+
+    // No scripts/ here: the stable tag is named before rc-tag.sh could run.
+    let empty = TempDir::new().unwrap();
+    let (outputs, stdout) = step_outputs(
+        step_named(tag, NAMING),
+        empty.path(),
+        &[("STABLE", "v0.2.0")],
+    );
+    assert_eq!(outputs, "tag=v0.2.0\nrc=false\n");
+    assert_eq!(stdout, "", "no notice");
+
+    let stable = with_values(&Yaml::Null, &[("steps.tag.outputs.rc", "false")]);
+    assert!(
+        steps(tag, &stable)
+            .iter()
+            .all(|step| step["name"].as_str() != Some(DRAFTING)),
+        "no RC tagged or drafted"
+    );
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let entry = with_values(entry, &[("needs.tag.outputs.rc", "false")]);
+        assert!(
+            steps(build, &entry)
+                .iter()
+                .all(|step| step["name"].as_str() != Some(RC_SET)),
+            "{entry:?}: no RC version set"
+        );
+    }
+}
+
+#[test]
+fn first_publish_uses_registry_token() {
+    let workflow = workflow("release.yml");
+    let release = &workflow["jobs"]["release"];
+    let secrets = step_with_id(release, "secrets");
+    assert_eq!(
+        secrets["env"]["CARGO_SET"].as_str(),
+        Some("${{ secrets.CARGO_REGISTRY_TOKEN != '' }}")
+    );
+    let scratch = TempDir::new().unwrap();
+    assert_eq!(
+        step_outputs(secrets, scratch.path(), &[("CARGO_SET", "true")]).0,
+        "cargo=true\n"
+    );
+
+    assert_eq!(publishing(release, "true"), ["registry"]);
+    let env = &step_with_id(release, "registry")["env"];
+    assert_eq!(
+        env["CARGO_REGISTRY_TOKEN"].as_str(),
+        Some("${{ secrets.CARGO_REGISTRY_TOKEN }}")
+    );
+    assert_eq!(env["GITHUB_TOKEN"].as_str(), Some("${{ github.token }}"));
+}
+
+#[test]
+fn later_publishes_use_trusted_publishing() {
+    let workflow = workflow("release.yml");
+    let release = &workflow["jobs"]["release"];
+    let scratch = TempDir::new().unwrap();
+    assert_eq!(
+        step_outputs(
+            step_with_id(release, "secrets"),
+            scratch.path(),
+            &[("CARGO_SET", "false")]
+        )
+        .0,
+        "cargo=false\n"
+    );
+
+    assert_eq!(publishing(release, "false"), ["trusted"]);
+    let env = &step_with_id(release, "trusted")["env"];
+    assert!(env["CARGO_REGISTRY_TOKEN"].is_badvalue(), "{env:?}");
+    assert_eq!(env["GITHUB_TOKEN"].as_str(), Some("${{ github.token }}"));
+    // The OIDC token crates.io trusts.
+    assert_eq!(workflow["permissions"]["id-token"].as_str(), Some("write"));
+}
+
+#[test]
+fn no_crates_io_credential_fails_the_stable_release() {
+    let workflow = workflow("release.yml");
+    let jobs = &workflow["jobs"];
+    for step in jobs["release"]["steps"].as_vec().unwrap() {
+        assert!(step["continue-on-error"].is_badvalue(), "{step:?}");
+    }
+    assert!(jobs["release"]["continue-on-error"].is_badvalue());
+
+    // A failed release-plz release stops every job after it.
+    for (job, before) in [
+        ("tag", "release"),
+        ("build", "tag"),
+        ("publish", "build"),
+        ("homebrew", "publish"),
+    ] {
+        assert!(needs(&jobs[job]).contains(&before), "{job} needs {before}");
+        let condition = jobs[job]["if"].as_str().unwrap_or_default();
+        for status in ["always()", "cancelled()", "failure()"] {
+            assert!(!condition.contains(status), "{job}: {condition}");
+        }
+    }
+}
+
+#[test]
+fn stable_release_becomes_public_with_its_assets() {
+    let workflow = workflow("release.yml");
+
+    // release-plz drafts it; every build uploads to it.
+    let config: toml::Table =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("release-plz.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(
+        config["workspace"]["git_release_draft"].as_bool(),
+        Some(true)
+    );
+    let build = build_job(&workflow);
+    for entry in build["strategy"]["matrix"]["include"].as_vec().unwrap() {
+        let entry = with_values(entry, &[("needs.tag.outputs.rc", "false")]);
+        let uploads: Vec<String> = commands(build, &entry)
+            .into_iter()
+            .filter(|command| command.starts_with("gh release upload "))
+            .collect();
+        assert!(!uploads.is_empty(), "{entry:?}: uploads");
+        for upload in uploads {
+            assert!(
+                upload.starts_with(&format!("gh release upload {TAG} ")),
+                "{upload}"
+            );
+        }
+    }
+
+    // Public, as latest, once every build passed.
+    assert_eq!(needs(&workflow["jobs"]["publish"]), ["tag", "build"]);
+    assert_eq!(
+        published_calls(&workflow, "v0.1.1", "true"),
+        "release edit v0.1.1 --draft=false --latest=true\n"
+    );
+}
+
+#[test]
+fn failed_build_leaves_release_draft() {
+    let workflow = workflow("release.yml");
+    let build = build_job(&workflow);
+    assert!(build["continue-on-error"].is_badvalue());
+    for step in build["steps"].as_vec().unwrap() {
+        assert!(step["continue-on-error"].is_badvalue(), "{step:?}");
+    }
+    // One failed target stops the others, and the publish never runs.
+    assert_ne!(build["strategy"]["fail-fast"].as_bool(), Some(false));
+    assert!(needs(&workflow["jobs"]["publish"]).contains(&"build"));
+}
+
+/// The ids of the release job's release-plz steps that run when the secrets
+/// step writes `cargo` as `cargo`.
+fn publishing<'a>(release: &'a Yaml, cargo: &str) -> Vec<&'a str> {
+    steps(
+        release,
+        &with_values(&Yaml::Null, &[("steps.secrets.outputs.cargo", cargo)]),
+    )
+    .into_iter()
+    .filter(|step| {
+        step["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("release-plz/action@"))
+    })
+    .map(|step| step["id"].as_str().unwrap())
+    .collect()
+}
+
+/// The publish job's step that makes the release public.
+fn publish_step(workflow: &Yaml) -> &Yaml {
+    workflow["jobs"]["publish"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|step| {
+            step["run"]
+                .as_str()
+                .is_some_and(|run| run.starts_with("gh release edit "))
+        })
+        .expect("the publish step")
+}
+
+/// The gh calls of the [`publish_step`] run with `TAG` and `LATEST`.
+fn published_calls(workflow: &Yaml, tag: &str, latest: &str) -> String {
+    let scratch = TempDir::new().unwrap();
+    let (bin, log) = gh_stand_in(scratch.path());
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let ran = run_step(
+        publish_step(workflow)["run"].as_str().unwrap(),
+        scratch.path(),
+        &[("PATH", &path), ("TAG", tag), ("LATEST", latest)],
+    );
+    assert!(ran.status.success(), "{ran:?}");
+    fs::read_to_string(log).unwrap()
+}
+
+#[test]
 #[ignore = "runs release-plz against crates.io and a release build"]
 fn rc_pipeline_end_to_end() {
     let repo = CrateRepo::new("0.1.0");
@@ -1170,22 +1448,30 @@ fn rc_pipeline_end_to_end() {
 /// no release-plz on its PATH unless `env` adds one.
 fn named_tag(repo: &CrateRepo, env: &[(&str, &str)]) -> String {
     let workflow = workflow("release.yml");
-    let outputs = repo.worktrees.path().join("outputs");
     let mut all = GIT_ENV.to_vec();
-    all.extend([
-        ("PATH", "/usr/bin:/bin"),
-        ("GITHUB_OUTPUT", outputs.to_str().unwrap()),
-    ]);
+    all.push(("PATH", "/usr/bin:/bin"));
     all.extend_from_slice(env);
-    let named = run_step(
-        step_named(&workflow["jobs"]["tag"], NAMING)["run"]
-            .as_str()
-            .unwrap(),
+    step_outputs(
+        step_named(&workflow["jobs"]["tag"], NAMING),
         repo.path(),
         &all,
-    );
-    assert!(named.status.success(), "the naming step failed: {named:?}");
-    fs::read_to_string(outputs).unwrap()
+    )
+    .0
+}
+
+/// What the `run` of `step` writes to `GITHUB_OUTPUT` and to its stdout, run
+/// in `dir` with `env` added; the step must pass.
+fn step_outputs(step: &Yaml, dir: &Path, env: &[(&str, &str)]) -> (String, String) {
+    let scratch = TempDir::new().unwrap();
+    let outputs = scratch.path().join("outputs");
+    let mut all = vec![("GITHUB_OUTPUT", outputs.to_str().unwrap())];
+    all.extend_from_slice(env);
+    let ran = run_step(step["run"].as_str().unwrap(), dir, &all);
+    assert!(ran.status.success(), "the step failed: {ran:?}");
+    (
+        fs::read_to_string(outputs).unwrap(),
+        String::from_utf8(ran.stdout).unwrap(),
+    )
 }
 
 /// The gh calls of the tag job's draft step in `repo` for `tag`, on the
@@ -1932,6 +2218,16 @@ fn step_named<'a>(job: &'a Yaml, name: &str) -> &'a Yaml {
         .iter()
         .find(|step| step["name"].as_str() == Some(name))
         .unwrap_or_else(|| panic!("a step {name:?} in {job:?}"))
+}
+
+/// The step of `job` whose id is `id`.
+fn step_with_id<'a>(job: &'a Yaml, id: &str) -> &'a Yaml {
+    job["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"].as_str() == Some(id))
+        .unwrap_or_else(|| panic!("a step {id:?} in {job:?}"))
 }
 
 /// The workflow `.github/workflows/<file>`, parsed.
